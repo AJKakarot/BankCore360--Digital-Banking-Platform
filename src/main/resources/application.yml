@@ -3,6 +3,10 @@ spring:
     allow-bean-definition-overriding: true
   application:
     name: BankCore360
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 25MB
 
   # Java 21 Virtual Threads - native lightweight concurrency
   threads:

@@ -78,6 +78,23 @@ export async function fetchWithAuth(url: string, options: RequestInit = {}): Pro
   return fetch(url, { ...options, headers });
 }
 
+async function parseApiError(res: Response, fallbackMsg: string): Promise<string> {
+  if (res.status === 401) {
+    clearSession();
+    return "Session expired (please sign in again).";
+  }
+  const errData = await res.json().catch(() => null);
+  if (errData) {
+    if (Array.isArray(errData.details) && errData.details.length > 0) {
+      return errData.details.join(" · ");
+    }
+    if (errData.message) {
+      return errData.message;
+    }
+  }
+  return `Server returned ${res.status}: ${fallbackMsg}`;
+}
+
 export function getAuthHeaders(): HeadersInit {
   const session = getActiveUser();
   if (!session || !session.username) {
@@ -402,8 +419,7 @@ export async function submitLoanApplication(data: {
   }
 
   if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
-    throw new Error(errData.message || `Server returned ${res.status}: Failed to submit loan application`);
+    throw new Error(await parseApiError(res, "Failed to submit loan application"));
   }
 
   const app: LoanApplication = await res.json();
@@ -506,8 +522,7 @@ export async function uploadLoanDocument(
   }
 
   if (!res.ok) {
-    const errData = await res.json().catch(() => ({}));
-    throw new Error(errData.message || `Server returned ${res.status}: Failed to upload ${file.name}`);
+    throw new Error(await parseApiError(res, `Failed to upload ${file.name}`));
   }
 
   const createdDoc: LoanDocument = await res.json();
@@ -850,8 +865,7 @@ export async function fetchCheckerPendingApplications(): Promise<LoanApplication
     headers: getRoleAuthHeaders("CHECKER"),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || `Failed to load checker queue (${res.status})`);
+    throw new Error(await parseApiError(res, "Failed to load checker queue"));
   }
   const serverApps: LoanApplication[] = await res.json();
   return serverApps.filter(
@@ -900,8 +914,7 @@ export async function verifyCheckerDocument(docId: number, remarks?: string): Pr
     body: JSON.stringify({ remarks: remarks || "KYC verified per standard credit policy" }),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || `Failed to verify document (${res.status})`);
+    throw new Error(await parseApiError(res, "Failed to verify document"));
   }
   return res.json();
 }
@@ -913,8 +926,7 @@ export async function rejectCheckerDocument(docId: number, rejectionReason: stri
     body: JSON.stringify({ rejectionReason }),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || `Failed to reject document (${res.status})`);
+    throw new Error(await parseApiError(res, "Failed to reject document"));
   }
   return res.json();
 }
@@ -928,8 +940,7 @@ export async function forwardToManager(appId: number, remarks?: string): Promise
     }
   );
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || `Failed to forward application to Manager (${res.status})`);
+    throw new Error(await parseApiError(res, "Failed to forward application to Manager"));
   }
   const serverRes = await res.json();
 
@@ -952,8 +963,7 @@ export async function fetchManagerPendingApplications(): Promise<LoanApplication
     headers: getRoleAuthHeaders("MANAGER"),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || `Failed to fetch Manager queue (${res.status})`);
+    throw new Error(await parseApiError(res, "Failed to fetch Manager queue"));
   }
   const serverApps: LoanApplication[] = await res.json();
 
@@ -982,8 +992,7 @@ export async function approveManagerApplication(appId: number, data: { approvedA
     body: JSON.stringify(data),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || "Failed to approve loan");
+    throw new Error(await parseApiError(res, "Failed to approve loan"));
   }
   return res.json();
 }
@@ -995,8 +1004,7 @@ export async function rejectManagerApplication(appId: number, rejectionReason: s
     body: JSON.stringify({ rejectionReason }),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || "Failed to reject loan");
+    throw new Error(await parseApiError(res, "Failed to reject loan"));
   }
   return res.json();
 }

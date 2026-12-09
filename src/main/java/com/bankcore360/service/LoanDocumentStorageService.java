@@ -38,9 +38,14 @@ public class LoanDocumentStorageService {
     public static final long MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
     public static final List<String> ALLOWED_CONTENT_TYPES = List.of(
             "application/pdf",
+            "application/x-pdf",
             "image/jpeg",
-            "image/png"
+            "image/jpg",
+            "image/pjpeg",
+            "image/png",
+            "image/webp"
     );
+    public static final List<String> ALLOWED_EXTENSIONS = List.of(".pdf", ".jpg", ".jpeg", ".png", ".webp");
 
     private final Path storageLocation;
     private final Cloudinary cloudinary;
@@ -135,9 +140,18 @@ public class LoanDocumentStorageService {
             throw new InvalidDocumentException("File size exceeds maximum allowed limit of 5 MB");
         }
 
-        String contentType = file.getContentType();
-        if (contentType == null || !ALLOWED_CONTENT_TYPES.contains(contentType.toLowerCase())) {
-            throw new InvalidDocumentException("Unsupported file type. Only PDF, JPEG, and PNG are permitted");
+        String rawContentType = file.getContentType();
+        String normalizedType = rawContentType != null
+                ? rawContentType.split(";")[0].trim().toLowerCase()
+                : "";
+        String originalFilename = file.getOriginalFilename() != null
+                ? file.getOriginalFilename().trim().toLowerCase()
+                : "";
+        boolean hasAllowedExt = ALLOWED_EXTENSIONS.stream().anyMatch(originalFilename::endsWith);
+        boolean hasAllowedMime = ALLOWED_CONTENT_TYPES.contains(normalizedType);
+
+        if (!hasAllowedMime && !(hasAllowedExt && (normalizedType.isEmpty() || "application/octet-stream".equals(normalizedType)))) {
+            throw new InvalidDocumentException("Unsupported file type. Only PDF, JPEG, PNG, and WEBP are permitted");
         }
     }
 

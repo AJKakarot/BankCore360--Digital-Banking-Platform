@@ -59,8 +59,10 @@ export default function ApplyLoanPage() {
   const [attachedDocs, setAttachedDocs] = useState<AttachedDoc[]>([]);
 
   const [submitting, setSubmitting] = useState(false);
+  const [createdAppRef, setCreatedAppRef] = useState<string | null>(null);
   const [successRef, setSuccessRef] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [uploadedCount, setUploadedCount] = useState<number>(0);
 
   useEffect(() => {
     const user = getActiveUser();
@@ -105,9 +107,33 @@ export default function ApplyLoanPage() {
       return;
     }
 
-    if (attachedDocs.length === 0) {
+    const cleanPurpose = purpose.trim() || `${loanType} loan application`;
+    if (cleanPurpose.length < 5) {
+      setErrorMsg("Loan purpose must be at least 5 characters.");
+      toast.error("Purpose Too Short", "Please describe your loan purpose in at least 5 characters.");
+      return;
+    }
+
+    if (attachedDocs.length === 0 && !createdAppRef) {
       setErrorMsg("Please attach at least one verification document (PAN, Aadhaar, or Income Proof).");
       toast.error("Document Required", "Attach at least 1 supporting document before submitting.");
+      return;
+    }
+
+    const oversized = attachedDocs.find((d) => d.file.size > 5 * 1024 * 1024);
+    if (oversized) {
+      const msg = `'${oversized.file.name}' exceeds 5 MB (${(oversized.file.size / (1024 * 1024)).toFixed(1)} MB). Please choose a smaller file.`;
+      setErrorMsg(msg);
+      toast.error("File Too Large", msg);
+      return;
+    }
+
+    const allowedExt = [".pdf", ".jpg", ".jpeg", ".png", ".webp"];
+    const badType = attachedDocs.find((d) => !allowedExt.some((ext) => d.file.name.toLowerCase().endsWith(ext)));
+    if (badType) {
+      const msg = `'${badType.file.name}' has an unsupported format. Please attach PDF, JPG, PNG, or WEBP.`;
+      setErrorMsg(msg);
+      toast.error("Unsupported File", msg);
       return;
     }
 
@@ -116,17 +142,28 @@ export default function ApplyLoanPage() {
     const toastId = toast.loading("Submitting Loan & Documents...", "Uploading files and sending to Checker");
 
     try {
-      const app = await submitLoanApplication({
-        loanType,
-        requestedAmount: amount,
-        tenureMonths: tenure,
-        purpose: purpose.trim() || `${loanType} loan application`,
-      });
-      const generatedRef = app.applicationReference;
-
-      for (const doc of attachedDocs) {
-        await uploadLoanDocument(generatedRef, doc.documentType, doc.file);
+      let generatedRef = createdAppRef;
+      if (!generatedRef) {
+        const app = await submitLoanApplication({
+          loanType,
+          requestedAmount: amount,
+          tenureMonths: tenure,
+          purpose: cleanPurpose,
+        });
+        generatedRef = app.applicationReference;
+        setCreatedAppRef(generatedRef);
       }
+
+      const remainingDocs = [...attachedDocs];
+      let justUploaded = 0;
+      while (remainingDocs.length > 0) {
+        const doc = remainingDocs[0];
+        await uploadLoanDocument(generatedRef, doc.documentType, doc.file);
+        remainingDocs.shift();
+        justUploaded += 1;
+        setAttachedDocs([...remainingDocs]);
+      }
+      setUploadedCount((c) => c + justUploaded);
 
       if (typeof window !== "undefined") {
         localStorage.setItem("bankcore360_active_loan_ref", generatedRef);
@@ -140,6 +177,9 @@ export default function ApplyLoanPage() {
       const msg = err.message || "Failed to submit loan application. Please try again.";
       setErrorMsg(msg);
       toast.error("Submission Failed", msg);
+      if (msg.toLowerCase().includes("session expired")) {
+        setTimeout(() => router.push("/login?role=CUSTOMER"), 1500);
+      }
     } finally {
       setSubmitting(false);
     }
@@ -203,7 +243,7 @@ export default function ApplyLoanPage() {
             </div>
           </div>
           <p className="text-xs text-neutral-400 leading-relaxed">
-            Your application and {attachedDocs.length} document(s) are now with the **Checker** for verification.
+            Your application and {uploadedCount} document(s) are now with the **Checker** for verification.
             You will receive a notification once Checker verifies and Manager approves your loan.
           </p>
           <div className="pt-2 flex flex-col sm:flex-row justify-center gap-3">
@@ -314,7 +354,7 @@ export default function ApplyLoanPage() {
                   <Upload className="w-4 h-4 text-[#CAFF33]" />
                   <span>Attach Verification Documents (Required)</span>
                 </label>
-                <span className="text-[10px] text-neutral-400">PDF, JPG, PNG (max 5 MB)</span>
+                <span className="text-[10px] text-neutral-400">PDF, JPG, PNG, WEBP (max 5 MB)</span>
               </div>
 
               <div className="flex flex-col sm:flex-row gap-2.5">
@@ -334,7 +374,7 @@ export default function ApplyLoanPage() {
                   type="file"
                   ref={fileInputRef}
                   onChange={handleFilePick}
-                  accept=".pdf,.jpg,.jpeg,.png"
+                  accept=".pdf,.jpg,.jpeg,.png,.webp"
                   className="hidden"
                 />
 
