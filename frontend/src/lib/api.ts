@@ -15,8 +15,6 @@ export interface UserSession {
   email: string;
   token?: string;
   accessToken?: string;
-  refreshToken?: string;
-  password?: string;
 }
 
 // Session Management via LocalStorage & Cookies
@@ -50,101 +48,21 @@ export function getSavedSession(): UserSession | null {
   return getActiveUser();
 }
 
-// Refresh token concurrency queue to avoid race conditions
-let isRefreshing = false;
-let refreshSubscribers: ((newToken: string) => void)[] = [];
-
-function onTokenRefreshed(newToken: string) {
-  refreshSubscribers.forEach((cb) => cb(newToken));
-  refreshSubscribers = [];
-}
-
-function addRefreshSubscriber(cb: (newToken: string) => void) {
-  refreshSubscribers.push(cb);
-}
-
 /**
- * Rotates the refresh token and updates the active user session.
- */
-export async function refreshSessionToken(): Promise<string | null> {
-  const session = getActiveUser();
-  if (!session || !session.refreshToken) {
-    return null;
-  }
-
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/auth/refresh`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-      },
-      body: JSON.stringify({ refreshToken: session.refreshToken }),
-    });
-
-    if (!res.ok) {
-      clearSession();
-      return null;
-    }
-
-    const data = await res.json();
-    const newAccessToken = data.accessToken || data.token;
-    if (newAccessToken) {
-      session.accessToken = newAccessToken;
-      session.token = newAccessToken;
-      if (data.refreshToken) {
-        session.refreshToken = data.refreshToken;
-      }
-      saveSession(session);
-      return newAccessToken;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Authenticated fetch interceptor with automated 401 token rotation.
+ * Authenticated fetch helper that injects the RS256 Bearer token.
  */
 export async function fetchWithAuth(url: string, options: RequestInit = {}): Promise<Response> {
-  let headers = new Headers(options.headers || {});
+  const headers = new Headers(options.headers || {});
   const session = getActiveUser();
 
   if (!headers.has("Authorization")) {
     const token = session?.accessToken || session?.token;
     if (token) {
       headers.set("Authorization", token.startsWith("Bearer ") ? token : `Bearer ${token}`);
-    } else if (session?.username && session?.password) {
-      const credentials = btoa(`${session.username}:${session.password}`);
-      headers.set("Authorization", `Basic ${credentials}`);
     }
   }
 
-  let response = await fetch(url, { ...options, headers });
-
-  if (response.status === 401 && session?.refreshToken) {
-    if (!isRefreshing) {
-      isRefreshing = true;
-      const newToken = await refreshSessionToken();
-      isRefreshing = false;
-
-      if (newToken) {
-        onTokenRefreshed(newToken);
-        headers.set("Authorization", newToken.startsWith("Bearer ") ? newToken : `Bearer ${newToken}`);
-        return fetch(url, { ...options, headers });
-      }
-    } else {
-      return new Promise<Response>((resolve) => {
-        addRefreshSubscriber((newToken) => {
-          headers.set("Authorization", newToken.startsWith("Bearer ") ? newToken : `Bearer ${newToken}`);
-          resolve(fetch(url, { ...options, headers }));
-        });
-      });
-    }
-  }
-
-  return response;
+  return fetch(url, { ...options, headers });
 }
 
 export function getAuthHeaders(): HeadersInit {
@@ -165,12 +83,9 @@ export function getAuthHeaders(): HeadersInit {
     };
   }
 
-  const password = session.password || "Password@123";
-  const credentials = btoa(`${session.username}:${password}`);
   return {
     "Content-Type": "application/json",
     "Accept": "application/json",
-    "Authorization": `Basic ${credentials}`,
   };
 }
 
@@ -216,10 +131,8 @@ export async function loginUser(username: string, password: string): Promise<Use
     username: data.username || cleanUsername,
     role: (data.role as RoleType) || "CUSTOMER",
     email: data.email || `${cleanUsername}@bankcore360.com`,
-    password: cleanPassword, // Stored to authenticate subsequent API calls with HTTP Basic
     accessToken: data.accessToken,
     token: data.accessToken,
-    refreshToken: data.refreshToken,
   };
 
   saveSession(session);
@@ -331,49 +244,6 @@ export interface LoanRepaymentItem {
   isOverdue?: boolean;
 }
 
-export interface EventChannelDetail {
-  name: string;
-  consumerGroup: string;
-  description: string;
-}
-
-export interface OutboxEventItem {
-  id: number;
-  eventId: string;
-  eventType: string;
-  aggregateId: string;
-  topic: string;
-  payloadJson: string;
-  status: "PENDING" | "PUBLISHED" | "FAILED";
-  retryCount: number;
-  createdAt: string;
-  publishedAt?: string;
-  lastError?: string;
-}
-
-export interface ProcessedEventItem {
-  id: number;
-  eventId: string;
-  eventType: string;
-  consumerGroup: string;
-  processedAt: string;
-}
-
-export interface EventStreamStatus {
-  streamEnabled?: boolean;
-  streamEngine?: string;
-  channels?: EventChannelDetail[];
-  topics?: EventChannelDetail[];
-  outboxStats: {
-    totalEvents: number;
-    pendingEvents: number;
-    publishedEvents: number;
-    failedEvents: number;
-  };
-  outboxEvents: OutboxEventItem[];
-  processedEvents: ProcessedEventItem[];
-}
-
 export interface AuditLogItem {
   id: number;
   applicationReference: string;
@@ -397,9 +267,24 @@ export interface SourceCitation {
   pageNumber?: number;
   similarityScore?: number;
   excerpt?: string;
+  content?: string;
   policy_id?: string;
   section?: string;
   text?: string;
+}
+
+export interface AiPolicyItem {
+  id: number;
+  title: string;
+  filename: string;
+  category: string;
+  loanType?: string;
+  version: string;
+  isActive: boolean;
+  ingestionStatus: string;
+  chunkCount: number;
+  uploadedBy?: string;
+  uploadedAt: string;
 }
 
 export interface AiChatResponse {
@@ -418,43 +303,14 @@ export interface AiChatResponse {
 // --- API Methods ---
 export async function fetchMyApplications(): Promise<LoanApplication[]> {
   try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/loans/my-applications`, {
+    const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/loans/my-applications`, {
       headers: getAuthHeaders(),
     });
     if (res.ok) return await res.json();
   } catch {
-    // Return sample mock data if backend not connected
+    // Backend unavailable
   }
-  return [
-    {
-      id: 101,
-      applicationReference: "LN-2026-AB12CD",
-      customerFullName: "John Doe",
-      customerEmail: "john.doe@bankcore360.com",
-      loanType: "PERSONAL",
-      requestedAmount: 200000,
-      tenureMonths: 24,
-      purpose: "Home renovation & electrical upgrades",
-      status: "UNDER_REVIEW",
-      submittedAt: new Date(Date.now() - 86400000).toISOString(),
-    },
-    {
-      id: 102,
-      applicationReference: "LN-2026-XY8899",
-      customerFullName: "John Doe",
-      customerEmail: "john.doe@bankcore360.com",
-      loanType: "EDUCATION",
-      requestedAmount: 500000,
-      tenureMonths: 60,
-      purpose: "Master of Science in Computer Science",
-      status: "APPROVED",
-      submittedAt: new Date(Date.now() - 604800000).toISOString(),
-      approvedAmount: 500000,
-      interestRate: 9.5,
-      approvedTenureMonths: 60,
-      disbursementReference: "DSB-2026-ED9921",
-    },
-  ];
+  return [];
 }
 
 function saveApplicationLocally(finalApp: LoanApplication) {
@@ -597,21 +453,21 @@ export async function uploadLoanDocument(
 
   let createdDoc: LoanDocument | null = null;
   try {
-    const customerUser = session?.username || "dev_customer";
-    const password = session?.password || "Password@123";
-    const credentials = btoa(`${customerUser}:${password}`);
-    const res = await fetch(`${SPRING_BOOT_API}/api/loans/${encodeURIComponent(reference)}/documents`, {
+    const token = session?.accessToken || session?.token;
+    const uploadHeaders: Record<string, string> = {};
+    if (token) {
+      uploadHeaders["Authorization"] = token.startsWith("Bearer ") ? token : `Bearer ${token}`;
+    }
+    const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/loans/${encodeURIComponent(reference)}/documents`, {
       method: "POST",
-      headers: {
-        "Authorization": `Basic ${credentials}`,
-      },
+      headers: uploadHeaders,
       body: formData,
     });
     if (res.ok) {
       createdDoc = await res.json();
     }
   } catch {
-    // Fallback
+    // Fallback handled below
   }
 
   if (!createdDoc) {
@@ -647,218 +503,33 @@ export async function uploadLoanDocument(
   return createdDoc;
 }
 
-function generateClientAiResponse(message: string): AiChatResponse {
-  const q = (message || "").toLowerCase().trim();
-
-  if (q.includes("hi") || q.includes("hello") || q.includes("hey") || q.includes("namaste") || q === "help") {
-    return {
-      response: `Hello! 👋 I am your **BankCore360 AI Banking Assistant**.\n\nI can help you navigate loans, eligibility rules, and approval workflows:\n* **Loan Products & Interest Rates** (Personal, Home, Education, Business)\n* **Eligibility & FOIR Calculations** (Minimum salary & debt ratios)\n* **Required KYC Proofs** (PAN, Aadhaar, Payslips, Bank Statements)\n* **Maker-Checker Governance Process** (How loans get approved)\n\nWhat would you like to explore today?`,
-      intent: "GREETING",
-      relevantPolicies: ["BankCore360 Retail Banking Customer Charter 2026"],
-      suggestedNextSteps: [
-        "What is the loan eligibility criteria?",
-        "What documents are required for a loan?",
-        "How is reducing balance EMI calculated?",
-        "What is the Maker-Checker verification process?"
-      ],
-      disclaimer: "Educational AI Banking Assistant guidance. Final lending sanctions rest with authorized bank officials."
-    };
-  }
-
-  if (q.includes("personal")) {
-    return {
-      response: `### BankCore360 Personal Loan Facility\n* **Borrowing Limit:** ₹25,000 to ₹10,00,000\n* **Interest Rate:** 11.5% – 14.0% p.a. (Monthly Reducing Balance)\n* **Flexible Tenure:** 12 to 60 Months\n* **Processing Fee:** 1.0% + GST\n* **Key Benefits:** 100% digital instant origination, zero physical paperwork, no collateral required.\n* **Eligibility:** Net monthly income ≥ ₹15,000 with maximum FOIR of 50%.`,
-      intent: "PRODUCT_PERSONAL",
-      relevantPolicies: ["BankCore360 Personal Credit Framework Section 2.1"],
-      suggestedNextSteps: [
-        "Apply for Personal Loan now",
-        "Upload test PAN and Income Proof",
-        "Calculate Monthly Reducing EMI"
-      ],
-      disclaimer: "Indicative rates subject to credit assessment."
-    };
-  }
-
-  if (q.includes("home") || q.includes("house") || q.includes("property")) {
-    return {
-      response: `### BankCore360 Home Loan Facility\n* **Quantum:** ₹5,00,000 to ₹1,50,00,000\n* **Interest Rate:** 8.75% – 9.50% p.a. (Competitive benchmark-linked)\n* **Tenure:** Up to 360 Months (30 Years)\n* **Key Features:** Pre-approved sanction ceiling, tax deductions under Section 80C & Section 24.\n* **Required Documents:** Property title deeds, 6 months bank statement, 3 years ITR / Form 16.`,
-      intent: "PRODUCT_HOME",
-      relevantPolicies: ["BankCore360 Housing Finance Policy 2026"],
-      suggestedNextSteps: [
-        "Check Home Loan Eligibility",
-        "Upload Property Documents",
-        "Compare Reducing vs Flat Interest"
-      ],
-      disclaimer: "Property legal title search is mandatory prior to final disbursement."
-    };
-  }
-
-  if (q.includes("education") || q.includes("study") || q.includes("college") || q.includes("student")) {
-    return {
-      response: `### BankCore360 Education Loan Facility\n* **Quantum:** ₹50,000 to ₹30,00,000\n* **Interest Rate:** 9.0% – 11.0% p.a.\n* **Tenure:** Up to 120 Months with Moratorium Period (Course duration + 6 months post-study)\n* **Coverage:** 100% tuition fees, hostel, library, books, and international living allowances.\n* **Documents Needed:** Admission offer letter, fee structure, academic marks cards, co-borrower income proofs.`,
-      intent: "PRODUCT_EDUCATION",
-      relevantPolicies: ["BankCore360 Higher Education Support Directive 2026"],
-      suggestedNextSteps: [
-        "Apply for Education Loan",
-        "Check Moratorium Terms",
-        "Upload Co-borrower KYC"
-      ],
-      disclaimer: "Co-borrower / parent guarantee required for amounts exceeding ₹7,50,000."
-    };
-  }
-
-  if (q.includes("business") || q.includes("sme") || q.includes("commercial")) {
-    return {
-      response: `### BankCore360 Business & MSME Lending\n* **Facility Quantum:** ₹1,00,000 to ₹50,00,000\n* **Annual Interest Rate:** 12.0% – 15.0% p.a.\n* **Repayment Horizon:** 12 to 84 Months\n* **Use Cases:** Working capital financing, inventory stocking, machinery purchase, digital expansion.\n* **Eligibility:** Minimum 1 year active business operation with GST filing and positive cash flows.`,
-      intent: "PRODUCT_BUSINESS",
-      relevantPolicies: ["BankCore360 MSME & Commercial Underwriting Policy 2026"],
-      suggestedNextSteps: [
-        "Apply for Business Facility",
-        "Upload GST returns & Balance Sheet",
-        "Review Working Capital Limits"
-      ],
-      disclaimer: "Sanction subject to business vintage and turnover verification."
-    };
-  }
-
-  if (q.includes("status") || q.includes("track") || q.includes("reference") || q.includes("where is")) {
-    return {
-      response: `### Tracking Your Loan Application\n* You can review real-time stage updates anytime in your **Loan Portfolio** dashboard (\`/customer/applications\`).\n* **Standard Progression Stages:**\n  1. \`SUBMITTED\` ➔ Initial customer application captured.\n  2. \`UNDER_REVIEW\` ➔ Compliance Checker verifies KYC proofs.\n  3. \`PENDING_MANAGER_APPROVAL\` ➔ Credit Manager risk underwriting.\n  4. \`APPROVED\` / \`DISBURSED\` ➔ Sanction letter issued & funds disbursed.\n* Instant push notifications alert you at every stage.`,
-      intent: "STATUS_INQUIRY",
-      relevantPolicies: ["BankCore360 Operational Workflow Transparency SOP"],
-      suggestedNextSteps: [
-        "Go to My Applications",
-        "Upload any pending documents",
-        "Check Notifications Feed"
-      ],
-      disclaimer: "Status updates are synced in real-time with the database audit trail."
-    };
-  }
-
-  if (q.includes("eligib") || q.includes("salary") || q.includes("income") || q.includes("qualify") || q.includes("cibil") || q.includes("foir")) {
-    return {
-      response: `### BankCore360 Underwriting & FOIR Criteria\n* **Minimum Monthly Salary:** ₹15,000 net take-home salary (verifiable via bank credits).\n* **Maximum Allowable FOIR:** Strictly **50.0%**. Your total monthly loan commitments (including the requested loan) cannot exceed half of your net salary.\n* **CIBIL / Credit Score:** Preferred score of 700+ for fast-track automatic sanction; 650–700 subject to secondary credit review.\n* **Age Limits:** 21 to 58 years (Salaried) / 65 years (Self-employed).`,
-      intent: "ELIGIBILITY_QUERY",
-      relevantPolicies: [
-        "BankCore360 Credit Policy Section 3.1: Minimum Monthly Income ₹15,000",
-        "BankCore360 Credit Policy Section 3.2: Maximum Debt-to-Income / FOIR is 50%"
-      ],
-      suggestedNextSteps: [
-        "Calculate borrowing capacity in Apply page",
-        "Verify your KYC profile in Documents Hub",
-        "Check interest rate slab for your score"
-      ],
-      disclaimer: "Educational AI guidance. Final lending evaluation rests with authorized bank officials."
-    };
-  }
-
-  if (q.includes("document") || q.includes("pan") || q.includes("aadhaar") || q.includes("upload") || q.includes("proof") || q.includes("statement") || q.includes("payslip")) {
-    return {
-      response: `### Required KYC & Financial Proofs\nTo process your loan smoothly, BankCore360 requires:\n1. **Identity Proof:** Valid PAN Card (mandatory for identity & tax record validation).\n2. **Address Proof:** Aadhaar Card, Passport, or recent Utility Bill (< 3 months old).\n3. **Income Proof:** Last 3 months consecutive salary slips with employer credentials.\n4. **Bank Statement:** 6 months operative bank account statement showing consistent salary credits.\n\n*Format requirements: Clean PDF, JPEG, or PNG files under 5 MB uploaded via Cloudinary CDN storage.*`,
-      intent: "DOCUMENTATION_INQUIRY",
-      relevantPolicies: [
-        "KYC & Customer Due Diligence Directive 2026",
-        "Document Storage & Cloudinary Storage Standard"
-      ],
-      suggestedNextSteps: [
-        "Go to Document Upload Hub",
-        "Upload PAN Card for Verification",
-        "Upload 3 Months Salary Slips"
-      ],
-      disclaimer: "Forged or expired documents will trigger automatic file rejection by the Checker."
-    };
-  }
-
-  if (q.includes("emi") || q.includes("interest") || q.includes("rate") || q.includes("repay") || q.includes("reducing") || q.includes("flat")) {
-    return {
-      response: `### Reducing Balance vs Flat Interest Math\n* **BankCore360 Policy:** We strictly utilize the **Monthly Reducing Balance Method** per banking regulatory guidelines.\n* **How Reducing Balance Works:** Each month, interest is calculated solely on the outstanding unpaid principal balance. As you repay principal every month, your monthly interest payout declines progressively.\n* **Advantage:** You save substantial interest compared to flat-rate loans where interest is charged on the original principal throughout the entire term.\n* **Standard Formula:** \`EMI = [P × r × (1 + r)^n] / [(1 + r)^n - 1]\`, where \`P\` = Principal, \`r\` = Monthly interest, \`n\` = Tenure in months.`,
-      intent: "INTEREST_AND_REPAYMENT_INQUIRY",
-      relevantPolicies: [
-        "Product Schedule: Retail Lending Interest Matrix 2026",
-        "Fair Practices Code: Transparent Amortization & Repayment Schedules"
-      ],
-      suggestedNextSteps: [
-        "Use Instant EMI Calculator in Apply page",
-        "Compare rates: Personal (11.5%), Home (8.75%), Education (9.0%)"
-      ],
-      disclaimer: "All EMI calculations are indicative until final credit committee approval."
-    };
-  }
-
-  if (
-    q.includes("maker") ||
-    q.includes("checker") ||
-    q.includes("flow") ||
-    q.includes("dual") ||
-    q.includes("control") ||
-    q.includes("segregation") ||
-    q.includes("step") ||
-    q.includes("process") ||
-    q.includes("workflow") ||
-    q.includes("approval") ||
-    q.includes("manager") ||
-    q.includes("stage") ||
-    q.includes("kya") ||
-    q.includes("batao") ||
-    q.includes("how")
-  ) {
-    return {
-      response: `### 🛡️ BankCore360 Maker-Checker-Manager Dual Control Flow\n\nThe **Maker-Checker Flow** (also known as the *Four-Eyes Principle* or *Segregation of Duties*) is a foundational banking regulatory framework. It mandates that no single individual can unilaterally originate, verify, approve, and disburse credit facilities, strictly preventing fraud, collusion, and underwriting errors.\n\n#### 👥 3 Distinct Roles & Responsibilities:\n1. **The Maker (Customer / Originator):**\n   - Initiates the loan application with purpose, requested amount, and tenure.\n   - Uploads mandatory identification & financial proofs (PAN Card, Aadhaar, 3 Months Payslips, Bank Statements).\n   - Initial application state: \`SUBMITTED\`.\n\n2. **The Checker (Compliance & KYC Verification Officer):**\n   - Operates in an independent verification queue (\`/checker/dashboard\`).\n   - Authenticates uploaded documents against KYC criteria and verifies the minimum ₹15,000 monthly income threshold.\n   - Marks each document as \`VERIFIED\` or \`REJECTED\` with mandatory audit remarks.\n   - Cannot approve loans or disburse funds. Lifecycle state transitions: \`UNDER_REVIEW\` ➔ \`DOCUMENTS_VERIFIED\` ➔ \`PENDING_MANAGER_APPROVAL\`.\n\n3. **The Approver / Manager (Branch Credit Sanctioning Authority):**\n   - Evaluates credit risk, verified proofs, CIBIL benchmark (700+), and FOIR debt-to-income ratio (strictly ≤ 50%).\n   - Holds sole sanction authority to \`APPROVE\` (setting final interest rate & sanctioned amount) or \`REJECT\` the application.\n   - Authorizes atomic **Disbursement** directly from the BankCore360 ₹100 Lakh Vault to the Customer's Operative Account.\n\n#### 🔐 Core Banking Safeguards:\n* **Self-Review Prevention:** A user is blocked by the system from reviewing or approving their own loan.\n* **Immutable Audit Trail:** Every submission, verification note, approval, and vault ledger debit is logged permanently with actor username and timestamps.`,
-      intent: "MAKER_CHECKER_FLOW",
-      relevantPolicies: [
-        "Operational SOP: Maker-Checker Governance & Dual Control Policy (POL-MC-2026-V1)",
-        "Regulatory Banking Standard: Four-Eyes Principle & Segregation of Duties Mandate"
-      ],
-      suggestedNextSteps: [
-        "Submit Application as Customer (/customer/apply)",
-        "Experience Checker Review Queue (/checker/dashboard)",
-        "Experience Manager Sanction Queue (/manager/dashboard)"
-      ],
-      disclaimer: "No single user can both create and approve their own loan facility."
-    };
-  }
-
+function generateClientAiResponse(_message: string): AiChatResponse {
   return {
-    response: `Welcome to **BankCore360 AI Assistant**! 🏦\n\nI am your intelligent retail banking and credit policy advisor. I can answer questions about:\n* **Loan Products:** Personal, Home, Education, and Business loans\n* **Eligibility Standards:** ₹15,000 monthly income and 50% FOIR threshold\n* **KYC Documentation:** PAN, Aadhaar, salary slips, and bank statements\n* **Repayment Math:** Monthly reducing balance EMI calculations\n* **Maker-Checker Dual Control:** 5-stage verification & approval lifecycle\n\nFeel free to ask any specific question or click one of the suggested topics below!`,
-    intent: "GENERAL_ASSISTANCE",
-    relevantPolicies: ["BankCore360 Lending Policy Guidelines 2026"],
+    response: "AI Banking Assistant service is temporarily unavailable. Please try again shortly or consult your account dashboard.",
+    intent: "SERVICE_UNAVAILABLE",
+    relevantPolicies: [],
     suggestedNextSteps: [
-      "What is the loan eligibility criteria?",
-      "What documents are required for an education loan?",
-      "How is reducing balance EMI calculated?",
-      "What is the document verification process and dual control?"
+      "Retry your query in a few seconds",
+      "Check your account or loan dashboard directly"
     ],
-    disclaimer: "Educational AI Banking Assistant guidance. Final decisions rest solely with authorized human officials."
+    disclaimer: "Educational AI Banking Assistant guidance. Final decisions rest solely with authorized human bank officials."
   };
 }
 
 export async function askAiAssistant(message: string, category?: string, threadId?: string): Promise<AiChatResponse> {
   const activeUser = getActiveUser();
-  const customerUsername = activeUser?.username || "";
-  const authHeaders = getAuthHeaders();
+  const hasToken = !!(activeUser?.accessToken || activeUser?.token);
 
-  // 1. Try FastAPI AI Service Multi-Agent Assistant direct or via proxy
-  const endpoints = [
-    `${AI_SERVICE_API}/api/ai/assistant/chat`,
-    `${AI_SERVICE_API}/api/ai/chat`,
-    `${SPRING_BOOT_API}/api/ai/chat`
-  ];
-
-  for (const endpoint of endpoints) {
+  // 1. Try authenticated Spring Boot AI proxy first when logged in
+  if (hasToken) {
     try {
-      const res = await fetch(endpoint, {
+      const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/ai/chat`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Authenticated-User": customerUsername,
-          ...authHeaders
-        },
+        headers: getAuthHeaders(),
         body: JSON.stringify({
           message,
-          question: message,
           category,
-          customerUsername,
-          threadId: threadId || (customerUsername ? `thread_${customerUsername}` : undefined)
+          threadId: threadId || (activeUser?.username ? `thread_${activeUser.username}` : undefined)
         }),
       });
       if (res.ok) {
@@ -868,60 +539,154 @@ export async function askAiAssistant(message: string, category?: string, threadI
         }
       }
     } catch {
-      // Try next endpoint
+      // Fallback directly to AI service below
     }
   }
 
-  // Fallback to client-side RAG engine
+  // 2. Call AI Policy RAG service directly
+  try {
+    const res = await fetch(`${AI_SERVICE_API}/api/ai/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, question: message, category }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data && (data.response || data.answer)) {
+        return data;
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+
   return generateClientAiResponse(message);
 }
 
-export async function fetchAdminUsers(): Promise<any[]> {
-  const baseUsers = [
-    { id: 1, username: "dev_customer", email: "customer@bankcore360.com", role: "CUSTOMER", enabled: true, createdAt: "2026-01-01" },
-    { id: 2, username: "dev_checker", email: "checker@bankcore360.com", role: "CHECKER", enabled: true, createdAt: "2026-01-01" },
-    { id: 3, username: "dev_manager", email: "manager@bankcore360.com", role: "MANAGER", enabled: true, createdAt: "2026-01-01" },
-    { id: 4, username: "dev_admin", email: "admin@bankcore360.com", role: "ADMIN", enabled: true, createdAt: "2026-01-01" },
-  ];
-
-  let serverUsers: any[] = [];
+// --- Admin Policy RAG Management APIs ---
+export async function fetchAiPolicies(): Promise<AiPolicyItem[]> {
   try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/admin/users`, {
+    const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/ai/admin/policies`, {
       headers: getAuthHeaders(),
     });
-    if (res.ok) serverUsers = await res.json();
-  } catch {
-    // Backend offline fallback
+    if (res.ok) return await res.json();
+  } catch {}
+  try {
+    const res = await fetch(`${AI_SERVICE_API}/api/ai/admin/policies`);
+    if (res.ok) return await res.json();
+  } catch {}
+  return [];
+}
+
+export async function addAiPolicyText(payload: {
+  title: string;
+  text: string;
+  policyCategory: string;
+  loanType?: string;
+  version?: string;
+}): Promise<AiPolicyItem> {
+  const user = getActiveUser();
+  const body = { ...payload, adminUsername: user?.username || "ADMIN" };
+  try {
+    const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/ai/admin/policies/text`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify(body),
+    });
+    if (res.ok) return await res.json();
+  } catch {}
+
+  const direct = await fetch(`${AI_SERVICE_API}/api/ai/admin/policies/text`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!direct.ok) {
+    const err = await direct.json().catch(() => ({}));
+    throw new Error(err.detail || err.message || "Failed to index policy text");
   }
+  return direct.json();
+}
 
-  // Combine server users, local registered users, and role overrides
-  let combined: any[] = serverUsers.length > 0 ? [...serverUsers] : [...baseUsers];
+export async function uploadAiPolicyFile(
+  file: File,
+  title: string,
+  policyCategory: string,
+  loanType?: string
+): Promise<AiPolicyItem> {
+  const user = getActiveUser();
+  const buildForm = () => {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("title", title);
+    formData.append("policyCategory", policyCategory);
+    if (loanType) formData.append("loanType", loanType);
+    formData.append("version", "1.0");
+    formData.append("adminUsername", user?.username || "ADMIN");
+    return formData;
+  };
 
-  if (typeof window !== "undefined") {
-    try {
-      const localSignups: any[] = JSON.parse(localStorage.getItem("bankcore360_registered_users") || "[]");
-      const roleOverrides: Record<string, string> = JSON.parse(localStorage.getItem("bankcore360_user_roles") || "{}");
+  try {
+    const headers = getAuthHeaders() as Record<string, string>;
+    const authOnly: Record<string, string> = {};
+    if (headers["Authorization"]) authOnly["Authorization"] = headers["Authorization"];
+    const res = await fetch(`${SPRING_BOOT_API}/api/ai/admin/policies/upload`, {
+      method: "POST",
+      headers: authOnly,
+      body: buildForm(),
+    });
+    if (res.ok) return await res.json();
+  } catch {}
 
-      // Add any local signups that are not in the list
-      for (const signup of localSignups) {
-        if (!combined.some((u) => u.username === signup.username)) {
-          combined.push(signup);
-        }
-      }
+  const direct = await fetch(`${AI_SERVICE_API}/api/ai/admin/policies/upload`, {
+    method: "POST",
+    body: buildForm(),
+  });
+  if (!direct.ok) {
+    const err = await direct.json().catch(() => ({}));
+    throw new Error(err.detail || err.message || "Failed to upload policy file");
+  }
+  return direct.json();
+}
 
-      // Apply any stored role overrides
-      combined = combined.map((u) => {
-        if (roleOverrides[u.username]) {
-          return { ...u, role: roleOverrides[u.username] };
-        }
-        return u;
-      });
-    } catch {
-      // ignore
+export async function toggleAiPolicyStatus(docId: number, publish: boolean): Promise<AiPolicyItem> {
+  const action = publish ? "publish" : "deactivate";
+  try {
+    const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/ai/admin/policies/${docId}/${action}`, {
+      method: "PATCH",
+      headers: getAuthHeaders(),
+    });
+    if (res.ok) return await res.json();
+  } catch {}
+  const direct = await fetch(`${AI_SERVICE_API}/api/ai/admin/policies/${docId}/${action}`, { method: "PATCH" });
+  if (!direct.ok) throw new Error("Failed to update policy status");
+  return direct.json();
+}
+
+export async function deleteAiPolicy(docId: number): Promise<void> {
+  try {
+    const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/ai/admin/policies/${docId}`, {
+      method: "DELETE",
+      headers: getAuthHeaders(),
+    });
+    if (res.ok) return;
+  } catch {}
+  const direct = await fetch(`${AI_SERVICE_API}/api/ai/admin/policies/${docId}`, { method: "DELETE" });
+  if (!direct.ok) throw new Error("Failed to delete policy");
+}
+
+export async function fetchAdminUsers(): Promise<any[]> {
+  try {
+    const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/admin/users`, {
+      headers: getAuthHeaders(),
+    });
+    if (res.ok) {
+      return await res.json();
     }
+  } catch {
+    // Backend unavailable
   }
-
-  return combined;
+  return [];
 }
 
 export async function updateUserRole(
@@ -1485,371 +1250,6 @@ export async function triggerOverdueAndReminders(): Promise<string> {
     throw new Error("Failed to trigger overdue check");
   }
   return res.text();
-}
-
-// --- Event Stream & Outbox APIs ---
-export async function fetchEventStreamStatus(limit = 50): Promise<EventStreamStatus> {
-  const res = await fetch(`${SPRING_BOOT_API}/api/admin/events?limit=${limit}`, {
-    headers: getRoleAuthHeaders("ADMIN"),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || "Failed to fetch event stream");
-  }
-  return res.json();
-}
-
-// --- Bank Vault & Treasury APIs ---
-export interface VaultTransaction {
-  id: number;
-  transactionReference: string;
-  idempotencyKey: string;
-  type: string;
-  direction: "DEBIT" | "CREDIT";
-  amount: number;
-  balanceBefore: number;
-  balanceAfter: number;
-  relatedReference?: string;
-  beneficiaryAccountNumber?: string;
-  beneficiaryName?: string;
-  performedBy: string;
-  remarks?: string;
-  timestamp: string;
-}
-
-export interface VaultStatus {
-  vaultName: string;
-  totalCapital: number;
-  availableLiquidity: number;
-  totalDisbursed: number;
-  totalRepaid: number;
-  utilizationPercent: number;
-  lastUpdated: string;
-  recentTransactions: VaultTransaction[];
-}
-
-export interface CustomerBankAccount {
-  id: number;
-  accountNumber: string;
-  accountType: string;
-  balance: number;
-  accountStatus: string;
-  createdAt: string;
-}
-
-export async function fetchVaultStatus(): Promise<VaultStatus> {
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/admin/vault/status`, {
-      headers: getAuthHeaders(),
-    });
-    if (res.ok) return await res.json();
-  } catch {
-    // Graceful fallback if backend starting
-  }
-  return {
-    vaultName: "BankCore360 Central Treasury & Reserve",
-    totalCapital: 10000000,
-    availableLiquidity: 9750000,
-    totalDisbursed: 250000,
-    totalRepaid: 0,
-    utilizationPercent: 2.5,
-    lastUpdated: new Date().toISOString(),
-    recentTransactions: [
-      {
-        id: 1,
-        transactionReference: "TXN-CAP-2026-INIT01",
-        idempotencyKey: "INIT-VAULT-RESERVE-100L",
-        type: "CAPITAL_INJECTION",
-        direction: "CREDIT",
-        amount: 10000000,
-        balanceBefore: 0,
-        balanceAfter: 10000000,
-        performedBy: "SYSTEM_INIT",
-        remarks: "Initial Core Banking Liquidity Reserve of ₹100 Lakh (₹1 Crore)",
-        timestamp: new Date(Date.now() - 86400000).toISOString(),
-      },
-    ],
-  };
-}
-
-export async function injectVaultCapital(amount: number, remarks?: string): Promise<any> {
-  const res = await fetch(`${SPRING_BOOT_API}/api/admin/vault/inject`, {
-    method: "POST",
-    headers: getRoleAuthHeaders("ADMIN"),
-    body: JSON.stringify({ amount, remarks }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || "Failed to inject capital into vault");
-  }
-  return res.json();
-}
-
-export async function fetchMyBankAccounts(): Promise<CustomerBankAccount[]> {
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/accounts/my-accounts`, {
-      headers: getAuthHeaders(),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data.length > 0) return data;
-    }
-  } catch {
-    // Fallback
-  }
-  return [
-    {
-      id: 1,
-      accountNumber: "360100000001",
-      accountType: "SAVINGS",
-      balance: 200000,
-      accountStatus: "ACTIVE",
-      createdAt: new Date().toISOString(),
-    },
-  ];
-}
-
-export async function fetchMyTransactions(): Promise<VaultTransaction[]> {
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/accounts/my-transactions`, {
-      headers: getAuthHeaders(),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data)) return data;
-    }
-  } catch {
-    // Fallback
-  }
-  return [];
-}
-
-// --- Fraud Detection & Compliance APIs (Module 2) ---
-
-export interface FraudAssessmentResponse {
-  id?: number;
-  assessmentReference: string;
-  accountNumber: string;
-  transactionType: string;
-  amount: number;
-  riskScore: number;
-  riskLevel: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
-  decision: "ALLOW" | "MANUAL_REVIEW" | "BLOCK";
-  triggeredRuleCodes: string[];
-  assessmentReasons: string;
-  evaluatedAt: string;
-}
-
-export interface FraudAlertItem {
-  id: number;
-  alertReference: string;
-  assessmentId?: number;
-  assessmentReference?: string;
-  accountNumber: string;
-  transactionReference?: string;
-  riskScore: number;
-  riskLevel: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
-  status: "PENDING_REVIEW" | "UNDER_INVESTIGATION" | "RESOLVED_CLEARED" | "CONFIRMED_FRAUD" | "FALSE_POSITIVE";
-  assignedReviewer?: string;
-  createdAt: string;
-  updatedAt: string;
-  assessmentDetails?: FraudAssessmentResponse;
-  investigations?: Array<{
-    id: number;
-    investigatorUsername: string;
-    actionTaken: string;
-    notes: string;
-    createdAt: string;
-  }>;
-}
-
-export async function evaluateFraud(req: {
-  accountNumber: string;
-  amount: number;
-  transactionType: string;
-  targetAccountNumber?: string;
-}): Promise<FraudAssessmentResponse> {
-  const res = await fetch(`${SPRING_BOOT_API}/api/fraud/evaluate`, {
-    method: "POST",
-    headers: {
-      ...getAuthHeaders(),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(req),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || "Fraud evaluation failed");
-  }
-  return res.json();
-}
-
-export async function fetchFraudAlerts(status?: string): Promise<FraudAlertItem[]> {
-  try {
-    const url = status
-      ? `${SPRING_BOOT_API}/api/fraud/alerts?status=${encodeURIComponent(status)}`
-      : `${SPRING_BOOT_API}/api/fraud/alerts`;
-    const res = await fetch(url, { headers: getAuthHeaders() });
-    if (res.ok) {
-      const data = await res.json();
-      return data.content || data;
-    }
-  } catch {}
-  return [];
-}
-
-export async function updateFraudAlertStatus(
-  alertId: number,
-  status: string,
-  notes: string,
-  actionTaken?: string
-): Promise<FraudAlertItem> {
-  const res = await fetch(`${SPRING_BOOT_API}/api/fraud/alerts/${alertId}/status`, {
-    method: "PATCH",
-    headers: {
-      ...getAuthHeaders(),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ status, notes, actionTaken }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || "Failed to update fraud alert status");
-  }
-  return res.json();
-}
-
-export async function fetchAccountRiskProfile(accountNumber: string): Promise<any> {
-  const res = await fetch(`${SPRING_BOOT_API}/api/fraud/accounts/${encodeURIComponent(accountNumber)}/risk-profile`, {
-    headers: getAuthHeaders(),
-  });
-  if (!res.ok) {
-    throw new Error("Failed to fetch risk profile");
-  }
-  return res.json();
-}
-
-// --- Bank Reconciliation APIs ---
-
-export interface BankStatementDto {
-  id: number;
-  statementReference: string;
-  bankName: string;
-  accountNumber: string;
-  filename: string;
-  fileHashSha256: string;
-  statementStartDate?: string;
-  statementEndDate?: string;
-  openingBalance: number;
-  closingBalance: number;
-  totalRecords: number;
-  status: "UPLOADED" | "PROCESSING" | "RECONCILED" | "DISCREPANCIES_FOUND";
-  uploadedBy?: string;
-  uploadedAt: string;
-}
-
-export interface DiscrepancyDto {
-  id: number;
-  statementItemReference?: string;
-  ledgerTxnReference?: string;
-  discrepancyType: "AMOUNT_MISMATCH" | "DATE_OUT_OF_BOUNDS" | "MISSING_IN_LEDGER" | "MISSING_IN_STATEMENT" | "DUPLICATE_ENTRY";
-  description: string;
-  statementAmount?: number;
-  ledgerAmount?: number;
-  variance?: number;
-  status: "OPEN" | "UNDER_INVESTIGATION" | "RESOLVED" | "IGNORED";
-  investigatorNotes?: string;
-  resolvedBy?: string;
-  resolvedAt?: string;
-}
-
-export interface ReconciliationBatchReportDto {
-  batchId: number;
-  batchReference: string;
-  statementReference: string;
-  bankName: string;
-  accountNumber: string;
-  reconciledAt: string;
-  reconciledBy: string;
-  matchedCount: number;
-  unmatchedStatementCount: number;
-  unmatchedLedgerCount: number;
-  discrepancyCount: number;
-  matchRatePercentage: number;
-  status: string;
-  discrepancies: DiscrepancyDto[];
-}
-
-export async function uploadBankStatement(file: File, bankName: string, accountNumber: string): Promise<any> {
-  const formData = new FormData();
-  formData.append("file", file);
-  formData.append("bankName", bankName);
-  formData.append("accountNumber", accountNumber);
-
-  const authHeaders = getAuthHeaders() as Record<string, string>;
-  const headers: Record<string, string> = {};
-  if (authHeaders["Authorization"]) headers["Authorization"] = authHeaders["Authorization"];
-
-  const res = await fetch(`${SPRING_BOOT_API}/api/reconciliation/upload`, {
-    method: "POST",
-    headers,
-    body: formData,
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || "Failed to upload bank statement");
-  }
-  return res.json();
-}
-
-export async function executeReconciliationBatch(statementId: number): Promise<ReconciliationBatchReportDto> {
-  const res = await fetch(`${SPRING_BOOT_API}/api/reconciliation/batches/${statementId}/execute`, {
-    method: "POST",
-    headers: getAuthHeaders(),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || "Reconciliation matching execution failed");
-  }
-  return res.json();
-}
-
-export async function fetchBankStatements(): Promise<BankStatementDto[]> {
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/reconciliation/statements`, {
-      headers: getAuthHeaders(),
-    });
-    if (res.ok) return await res.json();
-  } catch {}
-  return [];
-}
-
-export async function fetchDiscrepancies(status?: string, type?: string): Promise<DiscrepancyDto[]> {
-  try {
-    const params = new URLSearchParams();
-    if (status) params.append("status", status);
-    if (type) params.append("type", type);
-    const url = `${SPRING_BOOT_API}/api/reconciliation/discrepancies${params.toString() ? "?" + params.toString() : ""}`;
-    const res = await fetch(url, { headers: getAuthHeaders() });
-    if (res.ok) return await res.json();
-  } catch {}
-  return [];
-}
-
-export async function resolveDiscrepancy(id: number, status: string, notes: string): Promise<DiscrepancyDto> {
-  const res = await fetch(`${SPRING_BOOT_API}/api/reconciliation/discrepancies/${id}/status`, {
-    method: "PATCH",
-    headers: {
-      ...getAuthHeaders(),
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ status, notes }),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || "Failed to resolve discrepancy");
-  }
-  return res.json();
 }
 
 

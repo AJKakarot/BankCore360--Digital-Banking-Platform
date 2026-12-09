@@ -117,7 +117,7 @@ class CheckerLoanServiceTest {
                 eq("VERIFIED"),
                 any()
         );
-        verify(notificationService).notifyUser(eq("john.doe@bankcore360.com"), contains("Verified"), any(), eq("LN-2026-CHK01"));
+        verify(notificationService).notifyUser(eq("john.doe@bankcore360.com"), eq("DOCUMENT_VERIFIED"), contains("Verified"), any(), eq("LN-2026-CHK01"));
     }
 
     @Test
@@ -141,7 +141,7 @@ class CheckerLoanServiceTest {
                 eq("REJECTED"),
                 contains("blurry")
         );
-        verify(notificationService).notifyUser(eq("john.doe@bankcore360.com"), contains("Rejected"), any(), eq("LN-2026-CHK01"));
+        verify(notificationService).notifyUser(eq("john.doe@bankcore360.com"), eq("DOCUMENT_REJECTED"), contains("Rejected"), any(), eq("LN-2026-CHK01"));
     }
 
     @Test

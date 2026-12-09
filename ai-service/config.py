@@ -21,8 +21,8 @@ class Settings(BaseSettings):
     HOST: str = "0.0.0.0"
     
     # Spring Boot Integration
-    SPRING_BOOT_URL: str = os.getenv("SPRING_BOOT_URL", "http://localhost:8080")
-    SPRING_BOOT_SERVICE_TOKEN: str = os.getenv("SPRING_BOOT_SERVICE_TOKEN", "bankcore360-internal-ai-token")
+    SPRING_BOOT_URL: str = os.getenv("SPRING_BOOT_URL") or os.getenv("SPRING_BOOT_API", "http://localhost:8080")
+    SPRING_BOOT_SERVICE_TOKEN: str = os.getenv("INTERNAL_API_SECRET") or os.getenv("SPRING_BOOT_SERVICE_TOKEN", "bankcore360-internal-ai-token")
     
     # Database / Vector Storage
     DATABASE_URL: str = os.getenv(

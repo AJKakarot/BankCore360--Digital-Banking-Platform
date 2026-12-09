@@ -6,9 +6,14 @@ import com.bankcore360.dto.AiDocumentAnalysisRequest;
 import com.bankcore360.dto.AiDocumentAnalysisResponse;
 import com.bankcore360.entity.LoanDocumentType;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.util.LinkedMultiValueMap;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -19,24 +24,54 @@ public class AiAssistantService {
 
     private final RestClient restClient;
     private final String aiServiceUrl;
+    private final String internalServiceToken;
 
-    public AiAssistantService(@Value("${AI_SERVICE_URL:http://localhost:8000}") String aiServiceUrl) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public AiAssistantService(
+            @Value("${AI_SERVICE_URL:http://localhost:8000}") String aiServiceUrl,
+            @Value("${ai.service.internal-token:${INTERNAL_API_SECRET:${SPRING_BOOT_SERVICE_TOKEN:bankcore360-internal-ai-token}}}") String internalServiceToken) {
         this.aiServiceUrl = aiServiceUrl;
+        this.internalServiceToken = internalServiceToken;
         org.springframework.http.client.SimpleClientHttpRequestFactory requestFactory = new org.springframework.http.client.SimpleClientHttpRequestFactory();
-        requestFactory.setConnectTimeout(5000); // 5s fail-fast during Render cold start
-        requestFactory.setReadTimeout(12000);  // 12s read timeout
+        requestFactory.setConnectTimeout(5000);  // 5s connect timeout
+        requestFactory.setReadTimeout(25000);    // 25s read timeout for LLM + Render wakeup
         this.restClient = RestClient.builder()
                 .requestFactory(requestFactory)
                 .baseUrl(aiServiceUrl)
                 .build();
     }
 
+    public AiAssistantService(String aiServiceUrl) {
+        this(aiServiceUrl, "bankcore360-internal-ai-token");
+    }
+
     public AiChatResponse chat(AiChatRequest request) {
-        // Try calling the FastAPI microservice first
+        return chat(request, null);
+    }
+
+    public AiChatResponse chat(AiChatRequest request, String authenticatedUsername) {
+        // Call the FastAPI Multi-Agent Supervisor gateway using internal service authentication
         try {
-            ResponseEntity<AiChatResponse> response = restClient.post()
-                    .uri("/ai/chat")
-                    .body(request)
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("message", request.getMessage());
+            payload.put("question", request.getMessage());
+            payload.put("category", request.getCategory());
+            if (request.getThreadId() != null) {
+                payload.put("threadId", request.getThreadId());
+            }
+            if (authenticatedUsername != null && !authenticatedUsername.isBlank()) {
+                payload.put("customerUsername", authenticatedUsername);
+            }
+
+            RestClient.RequestBodySpec spec = restClient.post()
+                    .uri("/api/ai/chat")
+                    .header("X-Internal-Service-Token", internalServiceToken);
+            if (authenticatedUsername != null && !authenticatedUsername.isBlank()) {
+                spec = spec.header("X-Authenticated-User", authenticatedUsername);
+            }
+
+            ResponseEntity<AiChatResponse> response = spec
+                    .body(payload)
                     .retrieve()
                     .toEntity(AiChatResponse.class);
 
@@ -48,6 +83,72 @@ public class AiAssistantService {
         }
 
         return generateFallbackRagResponse(request);
+    }
+
+    public Object listPolicies() {
+        return restClient.get()
+                .uri("/api/ai/admin/policies")
+                .header("X-Internal-Service-Token", internalServiceToken)
+                .retrieve()
+                .body(Object.class);
+    }
+
+    public Object addTextPolicy(Map<String, Object> body) {
+        return restClient.post()
+                .uri("/api/ai/admin/policies/text")
+                .header("X-Internal-Service-Token", internalServiceToken)
+                .body(body)
+                .retrieve()
+                .body(Object.class);
+    }
+
+    public Object uploadPolicyFile(MultipartFile file, String title, String category, String loanType, String version, String adminUsername) {
+        try {
+            byte[] bytes = file.getBytes();
+            String filename = file.getOriginalFilename() != null ? file.getOriginalFilename() : "policy.txt";
+            ByteArrayResource fileResource = new ByteArrayResource(bytes) {
+                @Override
+                public String getFilename() {
+                    return filename;
+                }
+            };
+            MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
+            form.add("file", fileResource);
+            form.add("title", title);
+            form.add("policyCategory", category);
+            if (loanType != null && !loanType.isBlank()) {
+                form.add("loanType", loanType);
+            }
+            form.add("version", version != null ? version : "1.0");
+            form.add("adminUsername", adminUsername != null ? adminUsername : "ADMIN");
+
+            return restClient.post()
+                    .uri("/api/ai/admin/policies/upload")
+                    .header("X-Internal-Service-Token", internalServiceToken)
+                    .contentType(MediaType.MULTIPART_FORM_DATA)
+                    .body(form)
+                    .retrieve()
+                    .body(Object.class);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to upload policy to AI service: " + ex.getMessage(), ex);
+        }
+    }
+
+    public Object togglePolicyStatus(Long docId, boolean publish) {
+        String action = publish ? "publish" : "deactivate";
+        return restClient.patch()
+                .uri("/api/ai/admin/policies/" + docId + "/" + action)
+                .header("X-Internal-Service-Token", internalServiceToken)
+                .retrieve()
+                .body(Object.class);
+    }
+
+    public Object deletePolicy(Long docId) {
+        return restClient.delete()
+                .uri("/api/ai/admin/policies/" + docId)
+                .header("X-Internal-Service-Token", internalServiceToken)
+                .retrieve()
+                .body(Object.class);
     }
 
     public Map<String, Object> explainEmi(BigDecimal principal, BigDecimal interestRate, Integer tenureMonths) {

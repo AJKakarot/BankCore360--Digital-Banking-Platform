@@ -4,13 +4,8 @@ import com.bankcore360.dto.DisbursementResponse;
 import com.bankcore360.dto.LoanApplicationResponse;
 import com.bankcore360.dto.ManagerDecisionRequest;
 import com.bankcore360.entity.*;
-import com.bankcore360.event.EventEnvelope;
-import com.bankcore360.event.payload.EmiDuePayload;
-import com.bankcore360.event.payload.LoanApprovedPayload;
-import com.bankcore360.event.payload.LoanRejectedPayload;
 import com.bankcore360.exception.InvalidLoanStateException;
 import com.bankcore360.exception.LoanApplicationNotFoundException;
-import com.bankcore360.outbox.OutboxService;
 import com.bankcore360.repository.AppUserRepository;
 import com.bankcore360.repository.LoanApplicationRepository;
 import com.bankcore360.repository.LoanRepaymentRepository;
@@ -44,14 +39,7 @@ public class ManagerLoanService {
     private final NotificationService notificationService;
     private final AppUserRepository appUserRepository;
     private final LoanEligibilityService loanEligibilityService;
-    private final OutboxService outboxService;
     private final SecureRandom secureRandom = new SecureRandom();
-
-    @Autowired(required = false)
-    private BankVaultService bankVaultService;
-
-    private static final String APPROVAL_EVENTS_TOPIC = "approval-events";
-    private static final String REPAYMENT_EVENTS_TOPIC = "repayment-events";
 
     @Autowired
     public ManagerLoanService(LoanApplicationRepository loanApplicationRepository,
@@ -59,24 +47,13 @@ public class ManagerLoanService {
                               LoanAuditService loanAuditService,
                               NotificationService notificationService,
                               AppUserRepository appUserRepository,
-                              LoanEligibilityService loanEligibilityService,
-                              OutboxService outboxService) {
+                              LoanEligibilityService loanEligibilityService) {
         this.loanApplicationRepository = loanApplicationRepository;
         this.loanRepaymentRepository = loanRepaymentRepository;
         this.loanAuditService = loanAuditService;
         this.notificationService = notificationService;
         this.appUserRepository = appUserRepository;
         this.loanEligibilityService = loanEligibilityService;
-        this.outboxService = outboxService;
-    }
-
-    public ManagerLoanService(LoanApplicationRepository loanApplicationRepository,
-                              LoanRepaymentRepository loanRepaymentRepository,
-                              LoanAuditService loanAuditService,
-                              NotificationService notificationService,
-                              AppUserRepository appUserRepository,
-                              LoanEligibilityService loanEligibilityService) {
-        this(loanApplicationRepository, loanRepaymentRepository, loanAuditService, notificationService, appUserRepository, loanEligibilityService, null);
     }
 
     @Transactional(readOnly = true)
@@ -152,26 +129,13 @@ public class ManagerLoanService {
 
         notificationService.notifyUser(
                 app.getCustomer().getEmail(),
-                "Loan Approved",
-                "Congratulations! Your loan application " + app.getApplicationReference()
+                "LOAN_APPROVED",
+                "You Got Accepted! Loan Approved",
+                "Congratulations! You got accepted! Your loan application " + app.getApplicationReference()
                         + " has been APPROVED for ₹" + app.getApprovedAmount() + " at "
                         + app.getInterestRate() + "% p.a. for " + app.getApprovedTenureMonths() + " months.",
                 app.getApplicationReference()
         );
-
-        if (outboxService != null) {
-            LoanApprovedPayload payload = new LoanApprovedPayload(
-                    savedApp.getApplicationReference(),
-                    savedApp.getCustomer().getId(),
-                    savedApp.getApprovedAmount(),
-                    savedApp.getInterestRate(),
-                    savedApp.getApprovedTenureMonths(),
-                    savedApp.getManagerRemarks(),
-                    managerName,
-                    savedApp.getDecisionTimestamp()
-            );
-            outboxService.saveEvent(APPROVAL_EVENTS_TOPIC, EventEnvelope.create("LOAN_APPROVED", savedApp.getApplicationReference(), payload));
-        }
 
         if (Boolean.TRUE.equals(request.getAutoDisburse())) {
             disburseLoan(savedApp.getId(), auth);
@@ -217,22 +181,12 @@ public class ManagerLoanService {
 
         notificationService.notifyUser(
                 app.getCustomer().getEmail(),
+                "LOAN_REJECTED",
                 "Loan Application Rejected",
                 "Your loan application " + app.getApplicationReference()
                         + " was rejected. Reason: " + app.getRejectionReason(),
                 app.getApplicationReference()
         );
-
-        if (outboxService != null) {
-            LoanRejectedPayload payload = new LoanRejectedPayload(
-                    savedApp.getApplicationReference(),
-                    savedApp.getCustomer().getId(),
-                    savedApp.getRejectionReason(),
-                    managerName,
-                    savedApp.getRejectedAt()
-            );
-            outboxService.saveEvent(APPROVAL_EVENTS_TOPIC, EventEnvelope.create("LOAN_REJECTED", savedApp.getApplicationReference(), payload));
-        }
 
         return mapToResponse(savedApp);
     }
@@ -273,19 +227,11 @@ public class ManagerLoanService {
 
         LoanApplication savedApp = loanApplicationRepository.save(app);
 
-        // Atomic & Idempotent Bank Vault Debit & Customer Account Credit
-        VaultTransaction vaultTxn = null;
-        if (bankVaultService != null) {
-            vaultTxn = bankVaultService.disburseLoanFromVault(savedApp, operator);
-        }
-
-        String finalTxnRef = vaultTxn != null ? vaultTxn.getTransactionReference() : disburseRef;
-        String creditedAccount = vaultTxn != null && vaultTxn.getBeneficiaryAccountNumber() != null
-                ? vaultTxn.getBeneficiaryAccountNumber()
-                : ("3601" + String.format("%08d", app.getCustomer().getId()));
+        String finalTxnRef = disburseRef;
+        String creditedAccount = "3601" + String.format("%08d", app.getCustomer().getId());
 
         // Generate EMI Repayment Schedule automatically
-        List<LoanRepayment> repayments = generateRepaymentSchedule(savedApp);
+        generateRepaymentSchedule(savedApp);
 
         loanAuditService.logAction(
                 app.getApplicationReference(),
@@ -294,28 +240,18 @@ public class ManagerLoanService {
                 "LOAN_DISBURSED",
                 prevStatus.name(),
                 LoanStatus.DISBURSED.name(),
-                "Disbursed loan amount ₹" + app.getApprovedAmount() + " from Vault to A/C " + creditedAccount + ". Txn Ref: " + finalTxnRef
+                "Disbursed loan amount ₹" + app.getApprovedAmount() + " for A/C " + creditedAccount + ". Ref: " + finalTxnRef
         );
 
         notificationService.notifyUser(
                 app.getCustomer().getEmail(),
-                "Loan Disbursed to Account",
+                "LOAN_DISBURSED",
+                "Loan Disbursed Successfully",
                 "Your approved loan of ₹" + app.getApprovedAmount()
-                        + " (Ref: " + app.getApplicationReference() + ") has been successfully disbursed from Bank Vault into your Account #"
-                        + creditedAccount + "! Payment Txn: " + finalTxnRef + ". Monthly EMI schedule generated.",
+                        + " (Ref: " + app.getApplicationReference() + ") has been disbursed! Ref: "
+                        + finalTxnRef + ". Your monthly EMI schedule is now ready.",
                 app.getApplicationReference()
         );
-
-        if (outboxService != null && repayments != null && !repayments.isEmpty()) {
-            LoanRepayment firstEmi = repayments.get(0);
-            EmiDuePayload payload = new EmiDuePayload(
-                    savedApp.getApplicationReference(),
-                    firstEmi.getInstallmentNumber(),
-                    firstEmi.getDueDate(),
-                    firstEmi.getEmiAmount()
-            );
-            outboxService.saveEvent(REPAYMENT_EVENTS_TOPIC, EventEnvelope.create("EMI_DUE", savedApp.getApplicationReference(), payload));
-        }
 
         return new DisbursementResponse(
                 app.getApplicationReference(),

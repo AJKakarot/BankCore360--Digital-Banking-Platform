@@ -6,14 +6,10 @@ import com.bankcore360.dto.LoanApplicationResponse;
 import com.bankcore360.dto.LoanDocumentResponse;
 import com.bankcore360.dto.LoanRepaymentResponse;
 import com.bankcore360.entity.*;
-import com.bankcore360.event.EventEnvelope;
-import com.bankcore360.event.payload.EmiPaidPayload;
-import com.bankcore360.event.payload.LoanApplicationSubmittedPayload;
 import com.bankcore360.exception.CustomerNotFoundException;
 import com.bankcore360.exception.InvalidLoanStateException;
 import com.bankcore360.exception.LoanApplicationNotFoundException;
 import com.bankcore360.exception.LoanDocumentNotFoundException;
-import com.bankcore360.outbox.OutboxService;
 import com.bankcore360.repository.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -46,19 +42,9 @@ public class CustomerLoanService {
     private final LoanDocumentStorageService documentStorageService;
     private final LoanAuditService loanAuditService;
     private final NotificationService notificationService;
-    private final OutboxService outboxService;
-
-    @Autowired(required = false)
-    private BankVaultService bankVaultService;
 
     @Autowired(required = false)
     private ManagerLoanService managerLoanService;
-
-    @Autowired(required = false)
-    private BankAccountRepository bankAccountRepository;
-
-    private static final String LOAN_EVENTS_TOPIC = "loan-events";
-    private static final String REPAYMENT_EVENTS_TOPIC = "repayment-events";
 
     @Autowired
     public CustomerLoanService(LoanApplicationRepository loanApplicationRepository,
@@ -69,8 +55,7 @@ public class CustomerLoanService {
                                LoanApplicationReferenceGenerator referenceGenerator,
                                LoanDocumentStorageService documentStorageService,
                                LoanAuditService loanAuditService,
-                               NotificationService notificationService,
-                               OutboxService outboxService) {
+                               NotificationService notificationService) {
         this.loanApplicationRepository = loanApplicationRepository;
         this.loanDocumentRepository = loanDocumentRepository;
         this.loanRepaymentRepository = loanRepaymentRepository;
@@ -80,21 +65,6 @@ public class CustomerLoanService {
         this.documentStorageService = documentStorageService;
         this.loanAuditService = loanAuditService;
         this.notificationService = notificationService;
-        this.outboxService = outboxService;
-    }
-
-    public CustomerLoanService(LoanApplicationRepository loanApplicationRepository,
-                               LoanDocumentRepository loanDocumentRepository,
-                               LoanRepaymentRepository loanRepaymentRepository,
-                               CustomerRepository customerRepository,
-                               AppUserRepository appUserRepository,
-                               LoanApplicationReferenceGenerator referenceGenerator,
-                               LoanDocumentStorageService documentStorageService,
-                               LoanAuditService loanAuditService,
-                               NotificationService notificationService) {
-        this(loanApplicationRepository, loanDocumentRepository, loanRepaymentRepository,
-                customerRepository, appUserRepository, referenceGenerator,
-                documentStorageService, loanAuditService, notificationService, null);
     }
 
     @Transactional
@@ -127,22 +97,12 @@ public class CustomerLoanService {
 
         notificationService.notifyUser(
                 principalName,
+                "LOAN_SUBMITTED",
                 "Loan Application Submitted",
                 "Your loan application " + reference + " of ₹" + request.getRequestedAmount()
-                        + " (" + request.getLoanType() + ") has been submitted successfully.",
+                        + " (" + request.getLoanType() + ") has been submitted successfully. Please upload your documents for verification.",
                 reference
         );
-
-        if (outboxService != null) {
-            LoanApplicationSubmittedPayload payload = new LoanApplicationSubmittedPayload(
-                    savedApp.getApplicationReference(),
-                    customer.getId(),
-                    savedApp.getLoanType(),
-                    savedApp.getRequestedAmount(),
-                    savedApp.getSubmittedAt()
-            );
-            outboxService.saveEvent(LOAN_EVENTS_TOPIC, EventEnvelope.create("LOAN_APPLICATION_SUBMITTED", savedApp.getApplicationReference(), payload));
-        }
 
         return mapToResponse(savedApp);
     }
@@ -280,30 +240,6 @@ public class CustomerLoanService {
         String principalName = auth != null ? auth.getName() : "CUSTOMER";
         String effectiveMode = (paymentMode != null && !paymentMode.isBlank()) ? paymentMode : "SIMULATED_GATEWAY";
 
-        // 1. Credit Central Bank Vault via Repayment Inflow atomically (guaranteed ACID rollback if fails)
-        if (bankVaultService != null) {
-            bankVaultService.recordRepaymentInflow(
-                    reference,
-                    installment.getInstallmentNumber(),
-                    totalPayable,
-                    loanApp.getCustomer() != null ? loanApp.getCustomer().getFullName() : principalName,
-                    effectiveMode
-            );
-        }
-
-        // 2. Deduct from customer's primary BankAccount if balance is sufficient and method is ACCOUNT_DEBIT
-        if ("ACCOUNT_DEBIT".equalsIgnoreCase(effectiveMode) && bankAccountRepository != null
-                && loanApp.getCustomer() != null && loanApp.getCustomer().getId() != null) {
-            List<BankAccount> accounts = bankAccountRepository.findByCustomerIdOrderByCreatedAtDesc(loanApp.getCustomer().getId());
-            if (!accounts.isEmpty()) {
-                BankAccount acc = accounts.get(0);
-                if (acc.getBalance().compareTo(totalPayable) >= 0) {
-                    acc.setBalance(acc.getBalance().subtract(totalPayable));
-                    bankAccountRepository.save(acc);
-                }
-            }
-        }
-
         installment.setStatus(RepaymentStatus.PAID);
         installment.setPaidAt(LocalDateTime.now());
         installment.setPaymentReference("PAY-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
@@ -336,23 +272,12 @@ public class CustomerLoanService {
                 "✅ EMI Payment Successful (" + effectiveMode + ")",
                 "Successfully received ₹" + totalPayable + " for installment #"
                         + savedRepayment.getInstallmentNumber() + " of loan " + reference + " via " + effectiveMode + ". Ref: "
-                        + savedRepayment.getPaymentReference() + ". Bank liquidity reserve replenished.",
+                        + savedRepayment.getPaymentReference() + ".",
                 reference,
                 "/customer/dashboard",
                 "View Receipt",
                 "{\"paymentReference\":\"" + savedRepayment.getPaymentReference() + "\"}"
         );
-
-        if (outboxService != null) {
-            EmiPaidPayload payload = new EmiPaidPayload(
-                    reference,
-                    savedRepayment.getInstallmentNumber(),
-                    totalPayable,
-                    savedRepayment.getPaymentReference(),
-                    savedRepayment.getPaidAt()
-            );
-            outboxService.saveEvent(REPAYMENT_EVENTS_TOPIC, EventEnvelope.create("EMI_PAID", reference, payload));
-        }
 
         return mapToRepaymentResponse(savedRepayment);
     }

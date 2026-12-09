@@ -136,7 +136,7 @@ public class LoanApplicationController {
     }
 
     @PostMapping("/{applicationReference}/disburse")
-    @PreAuthorize("hasAnyRole('CUSTOMER', 'MANAGER', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN')")
     @Operation(summary = "Disburse approved loan to operative account", description = "Transfers approved funds from Bank Vault to customer operative account and sets status to DISBURSED")
     public ResponseEntity<DisbursementResponse> disburseLoan(@PathVariable String applicationReference,
                                                              Authentication authentication) {

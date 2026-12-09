@@ -40,12 +40,6 @@ class AuthControllerTest {
     @MockitoBean
     private AuthService authService;
 
-    @MockitoBean
-    private com.bankcore360.service.SessionManagementService sessionManagementService;
-
-    @MockitoBean
-    private com.bankcore360.repository.AppUserRepository appUserRepository;
-
     @Test
     @DisplayName("POST /api/auth/register with valid payload should return 201 and safe UserResponse")
     void shouldRegisterCustomerSuccessfully() throws Exception {

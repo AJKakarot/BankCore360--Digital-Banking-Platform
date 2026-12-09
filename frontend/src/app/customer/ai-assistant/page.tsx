@@ -1,95 +1,48 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
 import {
   Bot,
-  Send,
   Sparkles,
-  TrendingUp,
-  Receipt,
-  ShieldAlert,
-  Calculator,
   BookOpen,
   RefreshCw,
-  User,
-  ShieldCheck,
-  CheckCircle2,
-  AlertTriangle
+  Copy,
+  Check,
+  ArrowUp,
+  FileText
 } from "lucide-react";
-import { askAiAssistant, AiChatResponse, getActiveUser } from "@/lib/api";
+import { askAiAssistant, AiChatResponse, SourceCitation } from "@/lib/api";
 
-type AgentTab = "ALL" | "FINANCIAL_INSIGHTS" | "TRANSACTION_EXPLAINER" | "FRAUD_CLARIFICATION" | "LOAN_ASSISTANT" | "BANKING_KNOWLEDGE";
+const POLICY_CATEGORIES = [
+  { id: "ALL", label: "All Policies" },
+  { id: "Personal Loan Policy", label: "Personal Loan" },
+  { id: "Home Loan Policy", label: "Home Loan" },
+  { id: "Education Loan Policy", label: "Education Loan" },
+  { id: "Business Loan Policy", label: "Business Loan" },
+  { id: "KYC and Document Policy", label: "KYC & Docs" },
+];
 
-interface TabConfig {
-  id: AgentTab;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  description: string;
-  prompts: string[];
-}
-
-const AGENT_TABS: TabConfig[] = [
+const SUGGESTED_QUESTIONS = [
   {
-    id: "FINANCIAL_INSIGHTS",
-    label: "Financial Insights",
-    icon: TrendingUp,
-    description: "Real-time income, expenses, category spending breakdowns & savings rates",
-    prompts: [
-      "How much did I spend this month?",
-      "Which category has the highest spending?",
-      "Compare this month with last month.",
-      "What is my current total available balance?"
-    ]
+    title: "Required Loan Documents",
+    desc: "PAN, Aadhaar, salary slips & bank proofs",
+    query: "What documents are required to apply for a loan?",
   },
   {
-    id: "TRANSACTION_EXPLAINER",
-    label: "Transaction Explainer",
-    icon: Receipt,
-    description: "Detailed double-entry ledger breakdowns, debits, credits, and reversal entries",
-    prompts: [
-      "Explain my latest transaction.",
-      "Why is this transaction pending?",
-      "Explain my reversed transaction.",
-      "Explain why funds were debited from my account."
-    ]
+    title: "Loan Eligibility & Salary",
+    desc: "Minimum income & FOIR debt ratio policy",
+    query: "What is the minimum monthly salary and FOIR requirement for loan eligibility?",
   },
   {
-    id: "FRAUD_CLARIFICATION",
-    label: "Fraud Clarification",
-    icon: ShieldAlert,
-    description: "Transparent risk score explanations, velocity violations & security checks",
-    prompts: [
-      "Why was my transaction flagged?",
-      "What factors increased my risk score?",
-      "How do velocity checks protect my account?",
-      "What is my current account security risk level?"
-    ]
+    title: "Interest Rates & EMI",
+    desc: "Reducing-balance rates across loan products",
+    query: "What are the interest rates for Personal, Home, and Education loans?",
   },
   {
-    id: "LOAN_ASSISTANT",
-    label: "Loan Assistant",
-    icon: Calculator,
-    description: "Reducing-balance EMI calculations, product comparisons & eligibility checks",
-    prompts: [
-      "Calculate my EMI for ₹5,00,000 at 10.5% for 3 years",
-      "Explain my loan eligibility criteria.",
-      "What documents are required for a personal loan?",
-      "What are the interest rates for home vs education loans?"
-    ]
+    title: "Checker & Manager Approval",
+    desc: "How document verification and loan sanction works",
+    query: "How does Checker document verification and Manager approval work?",
   },
-  {
-    id: "BANKING_KNOWLEDGE",
-    label: "Banking Knowledge",
-    icon: BookOpen,
-    description: "Official schedule of charges, wire transfer fees, dispute rules & account limits",
-    prompts: [
-      "What are the account maintenance charges?",
-      "Explain the bank's transfer policies.",
-      "What is the dispute resolution process?",
-      "What are the daily ATM withdrawal limits?"
-    ]
-  }
 ];
 
 interface MessageItem {
@@ -97,127 +50,39 @@ interface MessageItem {
   sender: "user" | "assistant";
   text: string;
   data?: AiChatResponse;
-  agent?: string;
   timestamp: string;
   isTyping?: boolean;
 }
 
-// Markdown formatting helper for headers, bold, bullet points
-function renderFormattedContent(text: string) {
-  const lines = text.split("\n");
-
-  return lines.map((line, lineIdx) => {
-    const trimmed = line.trim();
-    if (!trimmed) {
-      return <div key={lineIdx} className="h-2" />;
-    }
-
-    if (trimmed.startsWith("### ")) {
-      return (
-        <h4 key={lineIdx} className="font-bold text-[#CAFF33] text-xs sm:text-sm mt-3 mb-1.5">
-          {formatInlineText(trimmed.replace(/^###\s+/, ""))}
-        </h4>
-      );
-    }
-    if (trimmed.startsWith("## ")) {
-      return (
-        <h3 key={lineIdx} className="font-bold text-white text-sm sm:text-base mt-3.5 mb-1.5 border-b border-[#262626] pb-1">
-          {formatInlineText(trimmed.replace(/^##\s+/, ""))}
-        </h3>
-      );
-    }
-    if (trimmed.startsWith("#### ")) {
-      return (
-        <h5 key={lineIdx} className="font-semibold text-neutral-300 text-xs mt-2 mb-1">
-          {formatInlineText(trimmed.replace(/^####\s+/, ""))}
-        </h5>
-      );
-    }
-
-    // Callout / blockquote alerts
-    if (trimmed.startsWith("> [!NOTE]") || trimmed.startsWith("> [!IMPORTANT]") || trimmed.startsWith("> [!TIP]")) {
-      const isTip = trimmed.includes("TIP");
-      const isImportant = trimmed.includes("IMPORTANT");
-      return (
-        <div key={lineIdx} className={`my-2 p-2.5 rounded-lg border text-xs ${
-          isImportant ? "bg-red-950/20 border-red-500/40 text-red-300" :
-          isTip ? "bg-lime-950/20 border-lime-500/40 text-lime-300" :
-          "bg-blue-950/20 border-blue-500/40 text-blue-300"
-        }`}>
-          <span className="font-bold uppercase tracking-wider text-[10px] block mb-0.5">
-            {isImportant ? "⚠️ Important Compliance Notice" : isTip ? "💡 Banking Tip" : "ℹ️ Information"}
-          </span>
-        </div>
-      );
-    }
-
-    if (trimmed.startsWith("> ")) {
-      return (
-        <p key={lineIdx} className="text-xs text-neutral-400 italic pl-3 border-l-2 border-neutral-700 my-1">
-          {formatInlineText(trimmed.replace(/^>\s*/, ""))}
-        </p>
-      );
-    }
-
-    // Bullet lists
-    if (/^[\*\-]\s+/.test(trimmed)) {
-      const content = trimmed.replace(/^[\*\-]\s+/, "");
-      return (
-        <div key={lineIdx} className="flex items-start space-x-2 my-1 pl-1">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#CAFF33] mt-2 shrink-0"></span>
-          <span className="text-neutral-200 leading-relaxed text-xs sm:text-sm">
-            {formatInlineText(content)}
-          </span>
-        </div>
-      );
-    }
-
-    // Numbered list
-    const numMatch = trimmed.match(/^(\d+)\.\s+(.*)/);
-    if (numMatch) {
-      return (
-        <div key={lineIdx} className="flex items-start space-x-2 my-1 pl-1">
-          <span className="font-mono text-xs font-bold text-[#CAFF33] mt-0.5 shrink-0">
-            {numMatch[1]}.
-          </span>
-          <span className="text-neutral-200 leading-relaxed text-xs sm:text-sm">
-            {formatInlineText(numMatch[2])}
-          </span>
-        </div>
-      );
-    }
-
-    // Regular paragraph
-    return (
-      <p key={lineIdx} className="my-1 leading-relaxed text-neutral-200 text-xs sm:text-sm">
-        {formatInlineText(trimmed)}
-      </p>
-    );
-  });
-}
-
-function formatInlineText(str: string): React.ReactNode[] {
-  const cleaned = str.replace(/\*\s+\*/g, "").replace(/\*\*\*/g, "**");
+function renderCleanInline(text: string): React.ReactNode[] {
+  const cleaned = text.replace(/\*\s+\*/g, "").replace(/\*\*\*/g, "**");
+  const regex = /(\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`)/g;
   const parts: React.ReactNode[] = [];
-  const regex = /(\*\*.*?\*\*|`.*?`)/g;
   let lastIndex = 0;
   let match;
+  let key = 0;
 
   while ((match = regex.exec(cleaned)) !== null) {
     if (match.index > lastIndex) {
-      parts.push(cleaned.substring(lastIndex, match.index));
+      const raw = cleaned.substring(lastIndex, match.index).replace(/\*/g, "");
+      if (raw) parts.push(raw);
     }
-    const token = match[0];
-    if (token.startsWith("**") && token.endsWith("**")) {
+    if (match[2]) {
       parts.push(
-        <strong key={match.index} className="font-bold text-white">
-          {token.slice(2, -2).trim()}
+        <strong key={`b-${key++}`} className="font-semibold text-white">
+          {match[2].trim()}
         </strong>
       );
-    } else if (token.startsWith("`") && token.endsWith("`")) {
+    } else if (match[3]) {
       parts.push(
-        <code key={match.index} className="px-1.5 py-0.5 rounded bg-[#262626] font-mono text-[#CAFF33] text-[11px]">
-          {token.slice(1, -1)}
+        <span key={`i-${key++}`} className="text-[#CAFF33] font-medium">
+          {match[3].trim()}
+        </span>
+      );
+    } else if (match[4]) {
+      parts.push(
+        <code key={`c-${key++}`} className="px-1.5 py-0.5 rounded bg-[#202020] border border-[#2C2C2C] font-mono text-[#CAFF33] text-xs">
+          {match[4]}
         </code>
       );
     }
@@ -225,361 +90,376 @@ function formatInlineText(str: string): React.ReactNode[] {
   }
 
   if (lastIndex < cleaned.length) {
-    parts.push(cleaned.substring(lastIndex));
+    const trailing = cleaned.substring(lastIndex).replace(/\*/g, "");
+    if (trailing) parts.push(trailing);
   }
 
-  return parts;
+  return parts.length > 0 ? parts : [text.replace(/\*/g, "")];
+}
+
+function renderCleanMarkdown(content: string) {
+  return content.split("\n").map((line, idx) => {
+    const trimmed = line.trim();
+    if (!trimmed) return <div key={`sp-${idx}`} className="h-2" />;
+
+    if (trimmed.startsWith("### ")) {
+      return (
+        <h4 key={`h3-${idx}`} className="font-bold text-[#CAFF33] text-sm mt-3 mb-1">
+          {renderCleanInline(trimmed.replace(/^###\s+/, ""))}
+        </h4>
+      );
+    }
+    if (trimmed.startsWith("## ")) {
+      return (
+        <h3 key={`h2-${idx}`} className="font-bold text-white text-base mt-3.5 mb-1.5 border-b border-[#262626] pb-1">
+          {renderCleanInline(trimmed.replace(/^##\s+/, ""))}
+        </h3>
+      );
+    }
+    if (/^[\*\-]\s+/.test(trimmed)) {
+      return (
+        <div key={`li-${idx}`} className="flex items-start space-x-2.5 my-1 pl-1">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#CAFF33] mt-2 shrink-0" />
+          <span className="text-neutral-200 text-sm leading-relaxed">
+            {renderCleanInline(trimmed.replace(/^[\*\-]\s+/, ""))}
+          </span>
+        </div>
+      );
+    }
+    const numMatch = trimmed.match(/^(\d+)\.\s+(.*)/);
+    if (numMatch) {
+      return (
+        <div key={`num-${idx}`} className="flex items-start space-x-2.5 my-1 pl-1">
+          <span className="font-mono text-xs font-bold text-[#CAFF33] mt-0.5 shrink-0 bg-[#1A1A1A] px-1.5 py-0.5 rounded border border-[#2B2B2B]">
+            {numMatch[1]}
+          </span>
+          <span className="text-neutral-200 text-sm leading-relaxed">
+            {renderCleanInline(numMatch[2])}
+          </span>
+        </div>
+      );
+    }
+    return (
+      <p key={`p-${idx}`} className="text-neutral-200 text-sm leading-relaxed">
+        {renderCleanInline(trimmed)}
+      </p>
+    );
+  });
 }
 
 export default function AiAssistantPage() {
-  const router = useRouter();
-  const [activeTab, setActiveTab] = useState<AgentTab>("FINANCIAL_INSIGHTS");
+  const [selectedCategory, setSelectedCategory] = useState<string>("ALL");
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [inputQuery, setInputQuery] = useState("");
   const [loading, setLoading] = useState(false);
-  const [currentUser, setCurrentUser] = useState<any>(null);
-  const [threadId, setThreadId] = useState<string>("thread_init");
-
-  useEffect(() => {
-    const user = getActiveUser();
-    if (user) {
-      setCurrentUser(user);
-      setThreadId(`thread_${user.username}_${Date.now()}`);
-    } else {
-      setThreadId(`thread_guest_${Date.now()}`);
-    }
-  }, []);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [expandedSource, setExpandedSource] = useState<SourceCitation | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
-
-  const scrollToBottom = () => {
-    if (messagesEndRef.current) {
-      messagesEndRef.current.scrollIntoView({ behavior: "smooth" });
-    }
-  };
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    scrollToBottom();
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
-  const streamResponse = (fullText: string, data?: AiChatResponse) => {
-    const aiId = "a-" + Date.now();
-    const agentName = data?.selectedAgent || "Supervisor";
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: aiId,
-        sender: "assistant",
-        text: "",
-        data,
-        agent: agentName,
-        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        isTyping: true,
-      },
-    ]);
-
-    let currentLength = 0;
-    const chunkSize = 6;
-    const interval = setInterval(() => {
-      currentLength += chunkSize;
-      if (currentLength >= fullText.length) {
-        clearInterval(interval);
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === aiId ? { ...m, text: fullText, isTyping: false } : m
-          )
-        );
-        setLoading(false);
-      } else {
-        const currentSlice = fullText.slice(0, currentLength);
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === aiId ? { ...m, text: currentSlice } : m
-          )
-        );
-      }
-    }, 15);
+  const handleCopy = (text: string, id: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 1800);
   };
 
-  const handleSend = async (customQuery?: string) => {
-    const q = customQuery || inputQuery;
-    if (!q.trim() || loading) return;
+  const handleSend = async (overrideQuery?: string) => {
+    const query = (overrideQuery ?? inputQuery).trim();
+    if (!query || loading) return;
 
     const userMsg: MessageItem = {
-      id: "u-" + Date.now(),
+      id: Date.now().toString(),
       sender: "user",
-      text: q.trim(),
+      text: query,
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
     };
 
     setMessages((prev) => [...prev, userMsg]);
-    if (!customQuery) setInputQuery("");
+    if (!overrideQuery) setInputQuery("");
     setLoading(true);
+    setExpandedSource(null);
 
     try {
-      const responseData = await askAiAssistant(q.trim(), activeTab, threadId);
-      const answerText = responseData.response || responseData.answer || "I processed your request.";
-      streamResponse(answerText, responseData);
-    } catch (err: any) {
-      setLoading(false);
+      const res = await askAiAssistant(query, selectedCategory);
+      const fullText = res.response || res.answer || "No answer received from the policy assistant.";
+      const aiMsgId = (Date.now() + 1).toString();
+      const timestamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+      setMessages((prev) => [
+        ...prev,
+        { id: aiMsgId, sender: "assistant", text: "", data: res, timestamp, isTyping: true },
+      ]);
+
+      let currentIndex = 0;
+      const step = Math.max(2, Math.floor(fullText.length / 45));
+      const interval = setInterval(() => {
+        currentIndex += step;
+        if (currentIndex >= fullText.length) {
+          clearInterval(interval);
+          setMessages((prev) =>
+            prev.map((m) => (m.id === aiMsgId ? { ...m, text: fullText, isTyping: false } : m))
+          );
+          setLoading(false);
+          setTimeout(() => inputRef.current?.focus(), 50);
+        } else {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === aiMsgId ? { ...m, text: fullText.substring(0, currentIndex) } : m
+            )
+          );
+        }
+      }, 15);
+    } catch {
       setMessages((prev) => [
         ...prev,
         {
-          id: "err-" + Date.now(),
+          id: (Date.now() + 2).toString(),
           sender: "assistant",
-          text: `⚠️ **Service Notice:** Unable to reach the AI Banking Assistant right now. Please ensure the backend services are running.`,
+          text: "AI Policy Assistant could not be reached. Please try again in a moment.",
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         },
       ]);
+      setLoading(false);
     }
   };
 
-  const handleResetConversation = () => {
-    setMessages([]);
-    setThreadId(`thread_${currentUser?.username || "guest"}_${Date.now()}`);
-  };
-
-  const currentTabConfig = AGENT_TABS.find((t) => t.id === activeTab) || AGENT_TABS[0];
-
   return (
-    <div className="flex flex-col h-[calc(100vh-65px)] bg-[#0D0D0D] text-white">
-      {/* Top Header Bar */}
-      <div className="shrink-0 bg-[#141414] border-b border-[#262626] px-4 py-3 sm:px-6 z-20">
-        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-xl bg-[#CAFF33]/15 text-[#CAFF33] flex items-center justify-center border border-[#CAFF33]/30 shadow-inner">
-              <Bot className="w-5 h-5" />
+    <div className="bg-[#0D0D0D] text-white h-[calc(100vh-5rem)] flex flex-col overflow-hidden">
+      {/* Top Bar */}
+      <header className="shrink-0 px-4 py-2.5 border-b border-[#1E1E1E] bg-[#121212] z-10">
+        <div className="max-w-4xl mx-auto flex items-center justify-between gap-2">
+          <div className="flex items-center space-x-2">
+            <div className="w-7 h-7 rounded-lg bg-[#CAFF33] text-black flex items-center justify-center shrink-0">
+              <Bot className="w-4 h-4" />
             </div>
             <div>
-              <div className="flex items-center space-x-2">
-                <h1 className="text-sm sm:text-base font-bold text-white tracking-wide">
-                  BankCore360 Multi-Agent AI Assistant
-                </h1>
-                <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#CAFF33]/10 text-[#CAFF33] border border-[#CAFF33]/20">
-                  LangGraph Supervisor
-                </span>
-              </div>
-              <p className="text-[11px] text-neutral-400">
-                Five specialist agents • Customer-level data isolation • Zero hallucination
+              <h1 className="text-xs sm:text-sm font-bold tracking-tight text-white">
+                BankCore360 AI Policy Assistant
+              </h1>
+              <p className="text-[10px] text-neutral-400">
+                RAG Vector Search over Admin-Uploaded Banking Policies
               </p>
             </div>
           </div>
 
-          <div className="flex items-center space-x-2">
-            {currentUser && (
-              <span className="text-[11px] text-neutral-400 bg-[#1C1C1C] border border-[#2B2B2B] px-2.5 py-1 rounded-md flex items-center space-x-1.5">
-                <User className="w-3.5 h-3.5 text-[#CAFF33]" />
-                <span className="font-mono text-white font-medium">{currentUser.username}</span>
-              </span>
-            )}
-            <button
-              onClick={handleResetConversation}
-              className="text-xs bg-[#1C1C1C] hover:bg-[#252525] border border-[#2E2E2E] hover:border-neutral-500 text-neutral-300 px-3 py-1.5 rounded-lg flex items-center space-x-1.5 transition active:scale-95"
-              title="Reset conversation thread"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">New Chat</span>
-            </button>
+          <div className="flex items-center space-x-1 overflow-x-auto no-scrollbar py-0.5">
+            {POLICY_CATEGORIES.map((cat) => {
+              const active = selectedCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  onClick={() => setSelectedCategory(cat.id)}
+                  className={`px-3 py-1 rounded-full text-xs font-medium whitespace-nowrap transition-all ${
+                    active
+                      ? "bg-[#CAFF33] text-black font-semibold"
+                      : "bg-[#1C1C1C] text-neutral-400 hover:text-white border border-[#282828]"
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              );
+            })}
           </div>
-        </div>
 
-        {/* Quick Action Specialist Tabs */}
-        <div className="max-w-6xl mx-auto mt-3 pt-2 border-t border-[#222222] flex items-center space-x-2 overflow-x-auto no-scrollbar">
-          {AGENT_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`whitespace-nowrap px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition ${
-                  isActive
-                    ? "bg-[#CAFF33] text-black font-semibold shadow-sm"
-                    : "bg-[#1A1A1A] text-neutral-400 hover:text-white hover:bg-[#222222] border border-[#262626]"
-                }`}
-              >
-                <Icon className={`w-3.5 h-3.5 ${isActive ? "text-black" : "text-[#CAFF33]"}`} />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
+          <button
+            onClick={() => {
+              setMessages([]);
+              setExpandedSource(null);
+            }}
+            className="text-xs bg-[#1A1A1A] hover:bg-[#252525] border border-[#2B2B2B] text-neutral-300 px-3 py-1.5 rounded-xl flex items-center space-x-1.5 transition"
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-[#CAFF33]" />
+            <span className="hidden sm:inline">New Chat</span>
+          </button>
         </div>
-      </div>
+      </header>
 
-      {/* Main Conversation Stream */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 sm:px-6 space-y-4">
-        <div className="max-w-3xl mx-auto space-y-4">
+      {/* Main Scroll Area */}
+      <main className="flex-1 overflow-y-auto px-4 py-6 scroll-smooth">
+        <div className="max-w-3xl mx-auto w-full">
           {messages.length === 0 ? (
-            <div className="py-6 sm:py-10 text-center space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-[#CAFF33]/10 text-[#CAFF33] flex items-center justify-center mx-auto border border-[#CAFF33]/20 shadow-md">
-                <Sparkles className="w-6 h-6" />
+            <div className="min-h-[55vh] flex flex-col items-center justify-center text-center space-y-6 px-2 my-auto">
+              <div className="w-14 h-14 rounded-2xl bg-[#CAFF33]/15 text-[#CAFF33] flex items-center justify-center border border-[#CAFF33]/30">
+                <Sparkles className="w-7 h-7" />
               </div>
-              <div>
-                <h3 className="text-base sm:text-lg font-bold text-white">
-                  {currentTabConfig.label}
-                </h3>
-                <p className="text-xs text-neutral-400 max-w-md mx-auto mt-1">
-                  {currentTabConfig.description}
+
+              <div className="space-y-1.5">
+                <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+                  Ask About Any Bank Policy
+                </h2>
+                <p className="text-xs sm:text-sm text-neutral-400 max-w-md mx-auto">
+                  Every answer is grounded in uploaded BankCore360 policy documents with clickable context chunks.
                 </p>
               </div>
 
-              {/* Contextual Suggested Questions */}
-              <div className="pt-2 max-w-xl mx-auto grid grid-cols-1 sm:grid-cols-2 gap-2 text-left">
-                {currentTabConfig.prompts.map((promptText, idx) => (
+              <div className="w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 text-left">
+                {SUGGESTED_QUESTIONS.map((item, idx) => (
                   <button
                     key={idx}
-                    onClick={() => handleSend(promptText)}
-                    disabled={loading}
-                    className="p-3 rounded-xl bg-[#141414] hover:bg-[#1A1A1A] border border-[#262626] hover:border-[#CAFF33]/40 text-xs text-neutral-300 hover:text-white transition group flex items-start space-x-2"
+                    onClick={() => handleSend(item.query)}
+                    className="group p-3.5 rounded-2xl bg-[#141414] hover:bg-[#1A1A1A] border border-[#242424] hover:border-[#CAFF33]/40 transition text-left space-y-1"
                   >
-                    <span className="text-[#CAFF33] group-hover:scale-110 transition shrink-0">💬</span>
-                    <span className="line-clamp-2">{promptText}</span>
+                    <div className="flex items-center space-x-2">
+                      <BookOpen className="w-4 h-4 text-[#CAFF33]" />
+                      <span className="text-xs font-semibold text-white group-hover:text-[#CAFF33] transition">
+                        {item.title}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-neutral-400 line-clamp-1">{item.desc}</p>
                   </button>
                 ))}
               </div>
             </div>
           ) : (
-            messages.map((m) => (
-              <div
-                key={m.id}
-                className={`flex flex-col ${m.sender === "user" ? "items-end" : "items-start"}`}
-              >
-                {m.sender === "user" ? (
-                  <div className="max-w-[85%] bg-[#1E1E1E] text-white border border-[#2E2E2E] rounded-2xl rounded-tr-sm px-4 py-3 text-xs sm:text-sm shadow">
-                    {m.text}
-                  </div>
-                ) : (
-                  <div className="max-w-[92%] bg-[#141414] text-neutral-200 border border-[#262626] rounded-2xl rounded-tl-sm px-4 py-3.5 text-xs sm:text-sm shadow-md space-y-2">
-                    {/* Agent Identification Badge */}
-                    <div className="flex items-center justify-between pb-1.5 border-b border-[#222222]">
-                      <span className="text-[10px] font-mono uppercase tracking-wider text-[#CAFF33] flex items-center space-x-1.5">
-                        <Bot className="w-3.5 h-3.5" />
-                        <span>{m.agent || "Specialist Banking Agent"}</span>
-                      </span>
-                      {m.data?.intent && (
-                        <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-[#1F1F1F] text-neutral-400 border border-[#2C2C2C]">
-                          {m.data.intent}
-                        </span>
-                      )}
+            <div className="space-y-6 pb-4">
+              {messages.map((m) => (
+                <div key={m.id} className={`flex flex-col ${m.sender === "user" ? "items-end" : "items-start"}`}>
+                  {m.sender === "user" ? (
+                    <div className="max-w-[85%] bg-[#222222] text-white border border-[#303030] rounded-2xl rounded-tr-sm px-4 py-3 text-sm leading-relaxed">
+                      {m.text}
                     </div>
+                  ) : (
+                    <div className="w-full flex items-start space-x-3 text-sm">
+                      <div className="w-7 h-7 rounded-lg bg-[#CAFF33]/15 text-[#CAFF33] flex items-center justify-center border border-[#CAFF33]/30 shrink-0 mt-0.5">
+                        <Bot className="w-4 h-4" />
+                      </div>
 
-                    {/* Formatted Markdown Content */}
-                    <div className="text-neutral-200">
-                      {renderFormattedContent(m.text)}
-                    </div>
+                      <div className="flex-1 space-y-2 text-neutral-200 min-w-0">
+                        <div className="flex items-center justify-between pb-1 text-xs">
+                          <span className="font-semibold text-white flex items-center space-x-1.5">
+                            <span>BankCore360 AI</span>
+                            <span className="text-neutral-500">•</span>
+                            <span className="text-[#CAFF33] font-mono text-[11px]">Policy RAG</span>
+                          </span>
 
-                    {/* Grounded Policy Sources & Verifications */}
-                    {m.data?.sources && m.data.sources.length > 0 && !m.isTyping && (
-                      <div className="mt-3 pt-2.5 border-t border-[#222222]">
-                        <span className="text-[10px] uppercase font-bold text-neutral-400 tracking-wider block mb-1.5">
-                          Verified Audit Citations:
-                        </span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {m.data.sources.map((s, idx) => (
-                            <span
-                              key={"src-" + idx}
-                              className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-md bg-[#1C1C1C] border border-[#333333] text-[10px] font-mono text-[#CAFF33]"
+                          {!m.isTyping && (
+                            <button
+                              onClick={() => handleCopy(m.text, m.id)}
+                              className="text-neutral-500 hover:text-white p-1 rounded transition"
+                              title="Copy response"
                             >
-                              <span>📄</span>
-                              <span>{s.documentTitle || s.filename || "Audit Ledger"}</span>
-                            </span>
-                          ))}
+                              {copiedId === m.id ? (
+                                <Check className="w-3.5 h-3.5 text-[#CAFF33]" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          )}
                         </div>
-                      </div>
-                    )}
 
-                    {/* Clickable Suggested Next Steps */}
-                    {m.data?.suggestedNextSteps && m.data.suggestedNextSteps.length > 0 && !m.isTyping && (
-                      <div className="mt-2.5 pt-2 border-t border-[#222222] flex items-center flex-wrap gap-2">
-                        <span className="text-[10px] uppercase font-bold text-neutral-400 tracking-wider mr-1">
-                          Recommended Actions:
-                        </span>
-                        {m.data.suggestedNextSteps.map((step, idx) => (
-                          <button
-                            key={"step-" + idx}
-                            onClick={() => handleSend(step)}
-                            className="text-[11px] text-neutral-300 hover:text-white bg-[#1F1F1F] hover:bg-[#282828] px-2.5 py-1 rounded-full border border-[#333333] hover:border-[#CAFF33]/40 transition active:scale-95 text-left"
-                          >
-                            💬 {step}
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                        <div className="space-y-1">
+                          {renderCleanMarkdown(m.text)}
+                          {m.isTyping && (
+                            <span className="inline-block w-2 h-4 bg-[#CAFF33] ml-1 animate-pulse align-middle" />
+                          )}
+                        </div>
 
-                    {/* Mandatory Disclaimer */}
-                    {m.data?.disclaimer && !m.isTyping && (
-                      <div className="mt-2 text-[10px] text-neutral-500 italic">
-                        {m.data.disclaimer}
+                        {/* Context Chips (VectorDB style: click chip to inspect retrieved chunk) */}
+                        {m.data?.sources && m.data.sources.length > 0 && !m.isTyping && (
+                          <div className="pt-2 mt-2 border-t border-[#202020] space-y-2">
+                            <span className="text-[10px] uppercase font-bold text-neutral-400 tracking-wider block">
+                              Retrieved Context Chips (click to inspect):
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {m.data.sources.map((s, idx) => (
+                                <button
+                                  type="button"
+                                  key={"src-" + idx}
+                                  onClick={() =>
+                                    setExpandedSource(
+                                      expandedSource?.excerpt === s.excerpt &&
+                                        expandedSource?.documentName === s.documentName
+                                        ? null
+                                        : s
+                                    )
+                                  }
+                                  className="inline-flex items-center space-x-1.5 px-2.5 py-1 rounded-full bg-[#161616] hover:bg-[#222222] border border-[#2B2B2B] hover:border-[#CAFF33]/50 text-[10px] font-mono text-[#CAFF33] transition"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>{s.documentName || s.documentTitle || "Policy"}</span>
+                                  {typeof s.similarityScore === "number" && (
+                                    <span className="text-neutral-400">
+                                      ({Math.round(s.similarityScore * 100)}%)
+                                    </span>
+                                  )}
+                                </button>
+                              ))}
+                            </div>
+
+                            {expandedSource && (
+                              <div className="p-3 rounded-xl bg-[#161616] border border-[#CAFF33]/30 text-xs text-neutral-300 space-y-1">
+                                <div className="text-[11px] font-bold text-[#CAFF33]">
+                                  {expandedSource.documentName || expandedSource.documentTitle} —{" "}
+                                  {expandedSource.policyCategory}
+                                </div>
+                                <p className="leading-relaxed whitespace-pre-wrap">
+                                  {expandedSource.content || expandedSource.excerpt}
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {m.data?.disclaimer && !m.isTyping && (
+                          <p className="text-[10px] text-neutral-500 italic mt-1">{m.data.disclaimer}</p>
+                        )}
                       </div>
-                    )}
-                  </div>
-                )}
-                <span className="text-[10px] text-neutral-600 mt-1 px-1">{m.timestamp}</span>
-              </div>
-            ))
+                    </div>
+                  )}
+                  <span className="text-[10px] text-neutral-600 mt-1 px-2">{m.timestamp}</span>
+                </div>
+              ))}
+            </div>
           )}
 
           {loading && !messages.some((m) => m.isTyping) && (
-            <div className="flex items-center space-x-3 text-neutral-400 text-xs">
-              <div className="w-7 h-7 rounded-xl bg-[#CAFF33]/15 text-[#CAFF33] flex items-center justify-center border border-[#CAFF33]/30 shrink-0">
+            <div className="flex items-center space-x-3 text-neutral-400 text-xs py-2">
+              <div className="w-7 h-7 rounded-lg bg-[#CAFF33]/15 text-[#CAFF33] flex items-center justify-center border border-[#CAFF33]/30 shrink-0">
                 <Bot className="w-4 h-4 animate-spin" />
               </div>
-              <span>LangGraph Supervisor is orchestrating specialist agent response...</span>
+              <span className="animate-pulse">Searching vector store &amp; generating grounded answer...</span>
             </div>
           )}
 
           <div ref={messagesEndRef} />
         </div>
-      </div>
+      </main>
 
-      {/* Pinned Bottom Input Bar */}
-      <div className="shrink-0 bg-[#141414] border-t border-[#262626] px-4 py-3 sm:py-4 z-20">
-        <div className="max-w-3xl mx-auto space-y-2">
-          {/* Quick suggestions chips */}
-          <div className="flex items-center space-x-2 overflow-x-auto no-scrollbar pb-1 text-[11px]">
-            {currentTabConfig.prompts.map((promptText, idx) => (
-              <button
-                key={idx}
-                onClick={() => handleSend(promptText)}
-                disabled={loading}
-                className="whitespace-nowrap px-3 py-1 rounded-full bg-[#1C1C1C] hover:bg-[#262626] hover:border-[#CAFF33]/50 text-neutral-400 hover:text-white border border-[#262626] transition active:scale-95 disabled:opacity-50"
-              >
-                {promptText}
-              </button>
-            ))}
-          </div>
-
+      {/* Pinned Input Bar */}
+      <footer className="shrink-0 px-4 py-3 sm:pb-4 sm:pt-2 bg-[#0D0D0D] border-t border-[#1F1F1F] z-10">
+        <div className="max-w-3xl mx-auto w-full space-y-2">
           <form
             onSubmit={(e) => {
               e.preventDefault();
               handleSend();
             }}
-            className="relative flex items-center"
+            className="relative flex items-center rounded-2xl bg-[#161616] border border-[#2B2B2B] focus-within:border-[#CAFF33]/70 transition"
           >
             <input
+              ref={inputRef}
               type="text"
               value={inputQuery}
               disabled={loading}
               onChange={(e) => setInputQuery(e.target.value)}
-              placeholder={`Ask ${currentTabConfig.label.toLowerCase()} (e.g., '${currentTabConfig.prompts[0]}')...`}
-              className="w-full px-5 pr-14 py-3.5 bg-[#1C1C1C] border border-[#2B2B2B] rounded-full text-xs sm:text-sm text-white placeholder-neutral-500 focus:outline-none focus:border-[#CAFF33] transition shadow-inner disabled:opacity-50"
+              placeholder="Ask any question about loan policies, documents, eligibility, or interest rates..."
+              className="w-full px-4 py-3.5 bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none disabled:opacity-50 pr-12"
             />
             <button
               type="submit"
               disabled={loading || !inputQuery.trim()}
-              className="absolute right-2 p-2 rounded-full bg-[#CAFF33] hover:bg-[#b8eb2a] text-black transition active:scale-95 disabled:opacity-30 disabled:hover:bg-[#CAFF33] shadow-md shrink-0"
-              title="Send Message"
+              className="absolute right-2.5 p-2 rounded-xl bg-[#CAFF33] hover:bg-[#b8eb2a] text-black transition active:scale-95 disabled:opacity-20 shadow-md"
+              title="Send message"
             >
-              <Send className="w-4 h-4" />
+              <ArrowUp className="w-4 h-4 stroke-[2.5]" />
             </button>
           </form>
-
-          <p className="text-[10px] text-neutral-500 text-center">
-            BankCore360 Multi-Agent System provides advisory analysis. All financial decisions rest solely with authorized human bank officials.
-          </p>
         </div>
-      </div>
+      </footer>
     </div>
   );
 }

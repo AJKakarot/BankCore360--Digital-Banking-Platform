@@ -1,40 +1,29 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Upload,
   CheckCircle2,
   Trash2,
   FileCheck,
-  Paperclip
+  Paperclip,
+  FileText,
+  RefreshCw,
+  Bot,
+  Power
 } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
-import { getActiveUser } from "@/lib/api";
-
-interface PolicyItem {
-  id: number;
-  title: string;
-  filename: string;
-  category: string;
-  loanType?: string;
-  version: string;
-  isActive: boolean;
-  ingestionStatus: string;
-  chunkCount: number;
-  uploadedAt: string;
-}
-
-const INITIAL_POLICIES: PolicyItem[] = [
-  { id: 1, title: "BankCore360 Personal Loan Policy", filename: "personal_loan_policy.txt", category: "Personal Loan Policy", loanType: "PERSONAL", version: "1.0", isActive: true, ingestionStatus: "INDEXED", chunkCount: 6, uploadedAt: "2026-01-01" },
-  { id: 2, title: "BankCore360 Home Loan Policy", filename: "home_loan_policy.txt", category: "Home Loan Policy", loanType: "HOME", version: "1.0", isActive: true, ingestionStatus: "INDEXED", chunkCount: 8, uploadedAt: "2026-01-01" },
-  { id: 3, title: "BankCore360 Education Loan Policy", filename: "education_loan_policy.txt", category: "Education Loan Policy", loanType: "EDUCATION", version: "1.0", isActive: true, ingestionStatus: "INDEXED", chunkCount: 5, uploadedAt: "2026-01-01" },
-  { id: 4, title: "BankCore360 Business Loan Policy", filename: "business_loan_policy.txt", category: "Business Loan Policy", loanType: "BUSINESS", version: "1.0", isActive: true, ingestionStatus: "INDEXED", chunkCount: 7, uploadedAt: "2026-01-01" },
-  { id: 5, title: "BankCore360 KYC & Document Checklist", filename: "kyc_and_document_policy.txt", category: "KYC and Document Policy", version: "1.0", isActive: true, ingestionStatus: "INDEXED", chunkCount: 6, uploadedAt: "2026-01-01" },
-  { id: 6, title: "BankCore360 Pricing & Interest Rates", filename: "interest_rate_policy.txt", category: "Interest Rate Policy", version: "1.0", isActive: true, ingestionStatus: "INDEXED", chunkCount: 5, uploadedAt: "2026-01-01" },
-  { id: 7, title: "BankCore360 Repayment & Amortization Policy", filename: "repayment_and_emi_policy.txt", category: "Repayment and EMI Policy", version: "1.0", isActive: true, ingestionStatus: "INDEXED", chunkCount: 5, uploadedAt: "2026-01-01" },
-  { id: 8, title: "BankCore360 Credit Underwriting & FOIR Rules", filename: "loan_eligibility_policy.txt", category: "Loan Eligibility Policy", version: "1.0", isActive: true, ingestionStatus: "INDEXED", chunkCount: 6, uploadedAt: "2026-01-01" },
-];
+import {
+  getActiveUser,
+  AiPolicyItem,
+  fetchAiPolicies,
+  addAiPolicyText,
+  uploadAiPolicyFile,
+  toggleAiPolicyStatus,
+  deleteAiPolicy
+} from "@/lib/api";
 
 const CATEGORIES = [
   "Personal Loan Policy",
@@ -45,17 +34,32 @@ const CATEGORIES = [
   "Interest Rate Policy",
   "Repayment and EMI Policy",
   "Loan Eligibility Policy",
+  "General Banking Policy",
 ];
 
 export default function AdminPoliciesPage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [policies, setPolicies] = useState<PolicyItem[]>(INITIAL_POLICIES);
+
+  const [mode, setMode] = useState<"TEXT" | "FILE">("TEXT");
+  const [policies, setPolicies] = useState<AiPolicyItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState(CATEGORIES[0]);
+  const [policyText, setPolicyText] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadPolicies = async () => {
+    setLoading(true);
+    try {
+      const data = await fetchAiPolicies();
+      setPolicies(data || []);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
     const user = getActiveUser();
@@ -63,6 +67,7 @@ export default function AdminPoliciesPage() {
       router.push("/login?role=ADMIN");
       return;
     }
+    loadPolicies();
   }, [router]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -75,77 +80,154 @@ export default function AdminPoliciesPage() {
     }
   };
 
-  const handleUploadPolicy = (e: React.FormEvent) => {
+  const handleAddTextPolicy = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedFile) {
-      toast.error("No File Selected", "Please select a policy file from your computer.");
+    if (!title.trim() || policyText.trim().length < 10) {
+      toast.error("Invalid Policy", "Please provide a title and at least 10 characters of policy text.");
       return;
     }
 
-    setUploading(true);
+    setSubmitting(true);
+    const toastId = toast.loading("Embedding & Indexing Policy...", `Chunking '${title.trim()}' into Vector Store`);
+    try {
+      const created = await addAiPolicyText({
+        title: title.trim(),
+        text: policyText.trim(),
+        policyCategory: category,
+      });
+      setPolicies((prev) => [created, ...prev]);
+      setTitle("");
+      setPolicyText("");
+      toast.dismiss(toastId);
+      toast.success("Policy Added to Chatbot!", `'${created.title}' (${created.chunkCount} chunks) is now live for Q&A.`);
+    } catch (err: any) {
+      toast.dismiss(toastId);
+      toast.error("Failed to Add Policy", err.message || "Could not reach AI service.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUploadFile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFile) {
+      toast.error("No File Selected", "Please select a .txt, .md, or .pdf policy file.");
+      return;
+    }
+
+    setSubmitting(true);
     const toastId = toast.loading("Uploading & Indexing Policy...", `Parsing chunks for ${selectedFile.name}`);
-    setTimeout(() => {
-      const newDoc: PolicyItem = {
-        id: Date.now(),
-        title: title.trim() || selectedFile.name,
-        filename: selectedFile.name,
-        category,
-        version: "1.0",
-        isActive: true,
-        ingestionStatus: "INDEXED",
-        chunkCount: Math.floor(Math.random() * 5) + 4,
-        uploadedAt: new Date().toISOString().split("T")[0],
-      };
-      setPolicies([newDoc, ...policies]);
+    try {
+      const created = await uploadAiPolicyFile(
+        selectedFile,
+        title.trim() || selectedFile.name,
+        category
+      );
+      setPolicies((prev) => [created, ...prev]);
       setTitle("");
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
-      setUploading(false);
       toast.dismiss(toastId);
-      toast.success("Policy Indexed Successfully!", `'${selectedFile.name}' ready for AI Assistant retrieval`);
-      setNotice(`Policy file '${selectedFile.name}' indexed for AI Assistant.`);
-      setTimeout(() => setNotice(null), 4000);
-    }, 700);
+      toast.success("Policy File Indexed!", `'${created.title}' (${created.chunkCount} chunks) is now searchable.`);
+    } catch (err: any) {
+      toast.dismiss(toastId);
+      toast.error("Upload Failed", err.message || "Could not index file.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  const handleDelete = (id: number) => {
-    const target = policies.find((p) => p.id === id);
-    setPolicies(policies.filter((p) => p.id !== id));
-    toast.info("Policy Directive Removed", target ? `'${target.title}' archived` : "Policy deleted");
-    setNotice("Policy directive removed.");
-    setTimeout(() => setNotice(null), 3000);
+  const handleToggleActive = async (item: AiPolicyItem) => {
+    try {
+      const updated = await toggleAiPolicyStatus(item.id, !item.isActive);
+      setPolicies((prev) => prev.map((p) => (p.id === item.id ? updated : p)));
+      toast.info(
+        updated.isActive ? "Policy Activated" : "Policy Deactivated",
+        `'${updated.title}' is now ${updated.isActive ? "active in RAG chatbot" : "hidden from chatbot"}.`
+      );
+    } catch (err: any) {
+      toast.error("Action Failed", err.message || "Could not update policy status");
+    }
+  };
+
+  const handleDelete = async (id: number) => {
+    try {
+      await deleteAiPolicy(id);
+      setPolicies((prev) => prev.filter((p) => p.id !== id));
+      toast.info("Policy Removed", "Removed from vector index.");
+    } catch (err: any) {
+      toast.error("Delete Failed", err.message || "Could not remove policy");
+    }
   };
 
   return (
     <div className="bg-[#141414] text-white space-y-6 py-6 px-4 sm:px-6 max-w-6xl mx-auto animate-fade-in">
-      <div className="bg-[#1C1C1C] border border-[#262626] rounded-3xl p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl">
+      <div className="bg-[#1C1C1C] border border-[#262626] rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl">
         <div className="space-y-1">
           <div className="inline-flex items-center space-x-2 bg-[#262626] border border-[#333333] px-3.5 py-1 rounded-full text-xs font-semibold text-neutral-300">
             <span className="w-2 h-2 rounded-full bg-[#CAFF33]"></span>
-            <span>RAG Knowledge Base</span>
+            <span>RAG Policy Vector Store</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">Loan Policies</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">Banking Policies</h1>
           <p className="text-xs sm:text-sm text-neutral-400">
-            Upload loan policy files directly from your computer.
+            Add new policy text or upload PDF/TXT files. Every indexed policy is immediately answerable by the AI Chatbot.
           </p>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={loadPolicies}
+            disabled={loading}
+            className="bg-[#262626] hover:bg-[#333333] text-white px-4 py-2.5 rounded-full text-xs font-semibold border border-[#333333] flex items-center space-x-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-[#CAFF33] ${loading ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
+          </button>
+          <Link
+            href="/customer/ai-assistant"
+            className="bg-[#CAFF33] hover:bg-[#b8eb2a] text-black px-5 py-2.5 rounded-full text-xs font-bold flex items-center space-x-1.5"
+          >
+            <Bot className="w-3.5 h-3.5" />
+            <span>Test Chatbot</span>
+          </Link>
         </div>
       </div>
 
-      {notice && (
-        <div className="p-4 bg-[#1C1C1C] border border-[#CAFF33]/50 rounded-2xl text-xs text-[#CAFF33] flex items-center space-x-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{notice}</span>
-        </div>
-      )}
+      {/* Add New Policy Card (VectorDB-style Paste Text OR Upload File) */}
+      <div className="bg-[#1C1C1C] border border-[#262626] rounded-3xl p-6 sm:p-8 space-y-5 shadow-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#262626] pb-4">
+          <div className="flex items-center space-x-2 text-white font-bold text-base">
+            {mode === "TEXT" ? (
+              <FileText className="w-5 h-5 text-[#CAFF33]" />
+            ) : (
+              <Upload className="w-5 h-5 text-[#CAFF33]" />
+            )}
+            <span>Add New Policy to AI Vector Store</span>
+          </div>
 
-      {/* Upload Form */}
-      <div className="bg-[#1C1C1C] border border-[#262626] rounded-3xl p-8 space-y-6 shadow-xl">
-        <div className="flex items-center space-x-2 text-white font-bold text-base">
-          <Upload className="w-5 h-5 text-[#CAFF33]" />
-          <span>Index Policy from Your Computer</span>
+          <div className="flex bg-[#141414] p-1 rounded-full border border-[#262626] self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setMode("TEXT")}
+              className={`px-4 py-1.5 rounded-full text-xs font-bold transition ${
+                mode === "TEXT" ? "bg-[#CAFF33] text-black" : "text-neutral-400 hover:text-white"
+              }`}
+            >
+              Paste Policy Text
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode("FILE")}
+              className={`px-4 py-1.5 rounded-full text-xs font-bold transition ${
+                mode === "FILE" ? "bg-[#CAFF33] text-black" : "text-neutral-400 hover:text-white"
+              }`}
+            >
+              Upload PDF / TXT
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleUploadPolicy} className="space-y-5">
+        <form onSubmit={mode === "TEXT" ? handleAddTextPolicy : handleUploadFile} className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-neutral-300 mb-1.5">Policy Title</label>
@@ -155,7 +237,7 @@ export default function AdminPoliciesPage() {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 className="w-full px-4 py-3 bg-[#141414] border border-[#262626] rounded-xl text-xs text-white focus:outline-none focus:border-[#CAFF33]"
-                placeholder="e.g. Retail Micro-Lending Policy"
+                placeholder="e.g. Green Solar Loan Scheme 2026"
               />
             </div>
 
@@ -175,82 +257,127 @@ export default function AdminPoliciesPage() {
             </div>
           </div>
 
-          {/* Hidden File Input */}
-          <input
-            type="file"
-            ref={fileInputRef}
-            onChange={handleFileChange}
-            accept=".txt,.pdf"
-            className="hidden"
-          />
-
-          {/* Dropzone / Picker */}
-          <div
-            onClick={() => fileInputRef.current?.click()}
-            className="border-2 border-dashed border-[#262626] hover:border-[#CAFF33] bg-[#141414] hover:bg-[#181818] rounded-2xl p-6 text-center cursor-pointer transition"
-          >
-            {selectedFile ? (
-              <div className="flex items-center justify-center space-x-2 text-xs text-white">
-                <FileCheck className="w-4 h-4 text-[#CAFF33]" />
-                <span className="font-bold">{selectedFile.name}</span>
-                <span className="text-neutral-500">({(selectedFile.size / 1024).toFixed(1)} KB)</span>
+          {mode === "TEXT" ? (
+            <div>
+              <label className="block text-xs font-semibold text-neutral-300 mb-1.5">
+                Policy Content (automatically chunked & embedded)
+              </label>
+              <textarea
+                rows={6}
+                required
+                value={policyText}
+                onChange={(e) => setPolicyText(e.target.value)}
+                placeholder="Paste your banking policy rules, interest rates, eligibility criteria, or required documents..."
+                className="w-full px-4 py-3 bg-[#141414] border border-[#262626] rounded-2xl text-xs text-white focus:outline-none focus:border-[#CAFF33] leading-relaxed"
+              />
+            </div>
+          ) : (
+            <>
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileChange}
+                accept=".txt,.pdf,.md"
+                className="hidden"
+              />
+              <div
+                onClick={() => fileInputRef.current?.click()}
+                className="border-2 border-dashed border-[#262626] hover:border-[#CAFF33] bg-[#141414] hover:bg-[#181818] rounded-2xl p-6 text-center cursor-pointer transition"
+              >
+                {selectedFile ? (
+                  <div className="flex items-center justify-center space-x-2 text-xs text-white">
+                    <FileCheck className="w-4 h-4 text-[#CAFF33]" />
+                    <span className="font-bold">{selectedFile.name}</span>
+                    <span className="text-neutral-500">({(selectedFile.size / 1024).toFixed(1)} KB)</span>
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center space-y-2">
+                    <Paperclip className="w-5 h-5 text-[#CAFF33]" />
+                    <span className="text-xs text-neutral-300">
+                      Click to choose a .txt, .md, or .pdf policy file from your device
+                    </span>
+                  </div>
+                )}
               </div>
-            ) : (
-              <div className="flex flex-col items-center space-y-2">
-                <Paperclip className="w-5 h-5 text-[#CAFF33]" />
-                <span className="text-xs text-neutral-300">Click to choose a .txt or .pdf policy file from your device</span>
-              </div>
-            )}
-          </div>
+            </>
+          )}
 
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={uploading || !selectedFile}
+              disabled={submitting || (mode === "FILE" && !selectedFile)}
               className="bg-[#CAFF33] hover:bg-[#b8eb2a] disabled:opacity-40 text-black px-8 py-3.5 rounded-full font-bold text-xs shadow transition active:scale-95"
             >
-              <span>{uploading ? "Indexing in pgvector..." : "Upload & Index Policy"}</span>
+              {submitting ? "Embedding & Indexing..." : "⚡ Embed & Insert Policy"}
             </button>
           </div>
         </form>
       </div>
 
-      {/* Policies Table */}
-      <div className="bg-[#1C1C1C] border border-[#262626] rounded-2xl shadow-xl overflow-hidden">
-        <table className="w-full text-left text-xs">
+      {/* Live Indexed Policies Table */}
+      <div className="bg-[#1C1C1C] border border-[#262626] rounded-2xl shadow-xl overflow-x-auto">
+        <table className="w-full text-left text-xs min-w-[640px]">
           <thead className="bg-[#141414] text-neutral-400 border-b border-[#262626]">
             <tr>
               <th className="p-4 font-semibold">Policy Title</th>
               <th className="p-4 font-semibold">Category</th>
-              <th className="p-4 font-semibold">Filename</th>
+              <th className="p-4 font-semibold">Source File</th>
               <th className="p-4 font-semibold">Chunks</th>
               <th className="p-4 font-semibold">Status</th>
-              <th className="p-4 font-semibold text-right">Action</th>
+              <th className="p-4 font-semibold text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#262626] text-neutral-300">
-            {policies.map((p) => (
-              <tr key={p.id} className="hover:bg-[#222222] transition">
-                <td className="p-4 font-bold text-white">{p.title}</td>
-                <td className="p-4 text-neutral-400">{p.category}</td>
-                <td className="p-4 font-mono text-[11px] text-neutral-400">{p.filename}</td>
-                <td className="p-4 text-white font-mono">{p.chunkCount}</td>
-                <td className="p-4">
-                  <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-[#141414] text-[#CAFF33] border border-[#262626]">
-                    {p.ingestionStatus}
-                  </span>
-                </td>
-                <td className="p-4 text-right">
-                  <button
-                    onClick={() => handleDelete(p.id)}
-                    className="p-1.5 text-neutral-500 hover:text-red-400 transition"
-                    title="Delete Policy"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+            {loading ? (
+              <tr>
+                <td colSpan={6} className="p-8 text-center text-neutral-500">
+                  Loading vector store policies...
                 </td>
               </tr>
-            ))}
+            ) : policies.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="p-8 text-center text-neutral-500">
+                  No policies indexed yet. Add a policy above so users can query it in the AI Chatbot.
+                </td>
+              </tr>
+            ) : (
+              policies.map((p) => (
+                <tr key={p.id} className="hover:bg-[#222222] transition">
+                  <td className="p-4 font-bold text-white">{p.title}</td>
+                  <td className="p-4 text-neutral-400">{p.category}</td>
+                  <td className="p-4 font-mono text-[11px] text-neutral-400">{p.filename}</td>
+                  <td className="p-4 text-white font-mono">{p.chunkCount}</td>
+                  <td className="p-4">
+                    <span
+                      className={`px-2.5 py-1 rounded-full text-[10px] font-bold inline-flex items-center space-x-1 border ${
+                        p.isActive
+                          ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                          : "bg-[#141414] text-neutral-500 border-[#262626]"
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3 h-3" />
+                      <span>{p.isActive ? "ACTIVE" : "INACTIVE"}</span>
+                    </span>
+                  </td>
+                  <td className="p-4 text-right space-x-2">
+                    <button
+                      onClick={() => handleToggleActive(p)}
+                      className="p-1.5 text-neutral-400 hover:text-[#CAFF33] transition"
+                      title={p.isActive ? "Deactivate from Chatbot" : "Publish to Chatbot"}
+                    >
+                      <Power className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => handleDelete(p.id)}
+                      className="p-1.5 text-neutral-500 hover:text-red-400 transition"
+                      title="Delete Policy"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

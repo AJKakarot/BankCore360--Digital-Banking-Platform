@@ -14,7 +14,7 @@ from pypdf import PdfReader
 
 from config import settings
 from embeddings import embedding_engine
-from database import memory_vector_store
+from database import memory_vector_store, db_manager
 
 logger = logging.getLogger("BankCore360.AI.RAG")
 
@@ -159,8 +159,8 @@ class RagPipeline:
                 "embedding": emb
             })
 
-        # Store in vector store
-        doc_record = memory_vector_store.add_document(
+        # Store in vector store (in-memory + pgvector when PostgreSQL is connected)
+        pg_doc_id = db_manager.persist_document_pgvector(
             title=title,
             filename=filename,
             category=category,
@@ -169,17 +169,53 @@ class RagPipeline:
             uploaded_by=uploaded_by,
             chunks_data=chunks_data
         )
+        doc_record = memory_vector_store.add_document(
+            title=title,
+            filename=filename,
+            category=category,
+            loan_type=loan_type,
+            version=version,
+            uploaded_by=uploaded_by,
+            chunks_data=chunks_data,
+            doc_id=pg_doc_id
+        )
 
         logger.info(f"Ingested document '{title}' (ID {doc_record['id']}) with {len(chunks_data)} chunks.")
         return doc_record
+
+    def ingest_text(self, title: str, text: str, category: str = "General Policy",
+                    loan_type: Optional[str] = None, version: str = "1.0",
+                    uploaded_by: str = "ADMIN") -> Dict[str, Any]:
+        """Ingests raw pasted policy text (VectorDB-style text insert)."""
+        cleaned = self.clean_text(text or "")
+        if not cleaned:
+            raise ValueError("Policy text cannot be empty.")
+        safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", title.strip().lower()).strip("_") or "policy"
+        return self.ingest_document(
+            file_bytes=cleaned.encode("utf-8"),
+            filename=f"{safe_name}.txt",
+            title=title.strip(),
+            category=category,
+            loan_type=loan_type,
+            version=version,
+            uploaded_by=uploaded_by,
+        )
 
     def retrieve(self, query: str, top_k: int = 3,
                  category: Optional[str] = None, loan_type: Optional[str] = None) -> List[Dict[str, Any]]:
         """
         Retrieves relevant policy chunks for a customer question.
-        Uses embedding cosine similarity search against active policy chunks.
+        Queries PostgreSQL pgvector first when available, falling back to in-memory vector store.
         """
         query_vector = embedding_engine.embed_query(query)
+        pg_results = db_manager.similarity_search_pgvector(
+            query_vector=query_vector,
+            top_k=top_k,
+            category=category,
+            loan_type=loan_type
+        )
+        if pg_results:
+            return pg_results
         results = memory_vector_store.similarity_search(
             query_vector=query_vector,
             top_k=top_k,
@@ -190,13 +226,20 @@ class RagPipeline:
 
     def seed_sample_policies(self):
         """
-        Seeds sample policies from sample_policies/ on startup if vector store is empty.
+        Loads persisted policies from PostgreSQL if present, otherwise seeds
+        default sample policies on startup when vector store is empty.
         """
+        loaded = db_manager.load_all_to_memory(memory_vector_store)
+        if loaded > 0 or len(memory_vector_store.documents) > 0:
+            return
+
         sample_dir = Path(__file__).resolve().parent / "sample_policies"
         if not sample_dir.exists():
             return
 
         policy_meta = [
+            ("bankcore360_general_banking_policies.txt", "BankCore360 General Banking Policies", "General Banking Policy", None),
+            ("maker_checker_policy.txt", "BankCore360 Maker Checker Policy", "Governance Policy", None),
             ("personal_loan_policy.txt", "BankCore360 Personal Loan Policy", "Personal Loan Policy", "PERSONAL"),
             ("home_loan_policy.txt", "BankCore360 Home Loan Policy", "Home Loan Policy", "HOME"),
             ("education_loan_policy.txt", "BankCore360 Education Loan Policy", "Education Loan Policy", "EDUCATION"),

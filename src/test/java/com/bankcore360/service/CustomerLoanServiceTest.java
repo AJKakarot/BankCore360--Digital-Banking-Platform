@@ -115,7 +115,7 @@ class CustomerLoanServiceTest {
                 any()
         );
 
-        verify(notificationService).notifyUser(eq("john.doe"), contains("Submitted"), any(), eq("LN-2026-AB12CD"));
+        verify(notificationService).notifyUser(eq("john.doe"), eq("LOAN_SUBMITTED"), contains("Submitted"), any(), eq("LN-2026-AB12CD"));
     }
 
     @Test

@@ -19,6 +19,7 @@ import java.util.Map;
  * the bean evaluates to null, triggering the fail-safe local storage engine.
  */
 @Configuration
+@org.springframework.boot.autoconfigure.condition.ConditionalOnClass(name = "com.cloudinary.Cloudinary")
 public class CloudinaryConfig {
 
     private static final Logger log = LoggerFactory.getLogger(CloudinaryConfig.class);

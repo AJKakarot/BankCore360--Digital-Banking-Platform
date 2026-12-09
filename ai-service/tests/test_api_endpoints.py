@@ -115,3 +115,33 @@ def test_admin_policy_upload_and_lifecycle(client):
     res = client.get(f"/api/ai/admin/policies/{doc_id}")
     assert res.status_code == 404
 
+
+def test_admin_adds_text_policy_and_user_queries_it(client):
+    payload = {
+        "title": "Green Solar Roof Loan Scheme 2026",
+        "text": (
+            "BankCore360 Green Solar Roof Loan offers special financing at 7.25% per annum "
+            "with zero processing fee for residential rooftop solar installations up to ₹6,00,000."
+        ),
+        "policyCategory": "Home Loan Policy",
+        "version": "1.0",
+        "adminUsername": "admin",
+    }
+    res = client.post("/api/ai/admin/policies/text", json=payload)
+    assert res.status_code == 200
+    created = res.json()
+    doc_id = created["id"]
+
+    try:
+        list_res = client.get("/api/ai/admin/policies")
+        assert list_res.status_code == 200
+        assert any(p["id"] == doc_id for p in list_res.json())
+
+        chat_res = client.post("/api/ai/chat", json={"message": "What is the interest rate for Green Solar Roof Loan?"})
+        assert chat_res.status_code == 200
+        chat_data = chat_res.json()
+        assert "7.25%" in chat_data["response"] or "solar" in chat_data["response"].lower()
+        assert len(chat_data["sources"]) >= 1
+    finally:
+        client.delete(f"/api/ai/admin/policies/{doc_id}")
+

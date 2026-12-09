@@ -1,6 +1,5 @@
 package com.bankcore360.security;
 
-import com.bankcore360.observability.FintechMetricsService;
 import jakarta.servlet.FilterChain;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -8,26 +7,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 public class RateLimitingTest {
-
-    @Mock
-    private StringRedisTemplate stringRedisTemplate;
-
-    @Mock
-    private ValueOperations<String, String> valueOperations;
-
-    @Mock
-    private FintechMetricsService fintechMetricsService;
 
     @Mock
     private FilterChain filterChain;
@@ -36,45 +23,44 @@ public class RateLimitingTest {
 
     @BeforeEach
     void setUp() {
-        lenient().when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
-        rateLimitingFilter = new RateLimitingFilter(stringRedisTemplate, fintechMetricsService);
+        rateLimitingFilter = new RateLimitingFilter();
     }
 
     @Test
-    @DisplayName("Should permit request when count is below configured rate limit")
+    @DisplayName("Should permit login requests below the in-memory rate limit")
     void testPermitRequestUnderLimit() throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
         request.setRemoteAddr("192.168.1.50");
         MockHttpServletResponse response = new MockHttpServletResponse();
 
-        when(valueOperations.increment(anyString())).thenReturn(3L);
-
         rateLimitingFilter.doFilter(request, response, filterChain);
 
         assertEquals(200, response.getStatus());
-        assertEquals("5", response.getHeader("X-RateLimit-Limit"));
-        assertEquals("2", response.getHeader("X-RateLimit-Remaining"));
+        assertEquals("15", response.getHeader("X-RateLimit-Limit"));
+        assertEquals("14", response.getHeader("X-RateLimit-Remaining"));
         verify(filterChain, times(1)).doFilter(request, response);
     }
 
     @Test
-    @DisplayName("Should throttle with HTTP 429 when client exceeds rate limit")
+    @DisplayName("Should throttle with HTTP 429 when client exceeds in-memory login limit")
     void testThrottleRequestOverLimit() throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/auth/login");
-        request.setRemoteAddr("192.168.1.50");
-        MockHttpServletResponse response = new MockHttpServletResponse();
+        for (int i = 0; i < 15; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/auth/login");
+            req.setRemoteAddr("10.0.0.99");
+            rateLimitingFilter.doFilter(req, new MockHttpServletResponse(), filterChain);
+        }
 
-        when(valueOperations.increment(anyString())).thenReturn(6L); // Exceeds limit of 5
+        MockHttpServletRequest blockedReq = new MockHttpServletRequest("POST", "/api/auth/login");
+        blockedReq.setRemoteAddr("10.0.0.99");
+        MockHttpServletResponse blockedResp = new MockHttpServletResponse();
 
-        rateLimitingFilter.doFilter(request, response, filterChain);
+        rateLimitingFilter.doFilter(blockedReq, blockedResp, filterChain);
 
-        assertEquals(429, response.getStatus());
-        assertEquals("5", response.getHeader("X-RateLimit-Limit"));
-        assertEquals("0", response.getHeader("X-RateLimit-Remaining"));
-        assertEquals("60", response.getHeader("Retry-After"));
-        assertTrue(response.getContentAsString().contains("Too Many Requests"));
-        verify(filterChain, never()).doFilter(request, response);
-        verify(fintechMetricsService, times(1)).recordRateLimitThrottled(eq("/api/auth/login"), anyString());
+        assertEquals(429, blockedResp.getStatus());
+        assertEquals("15", blockedResp.getHeader("X-RateLimit-Limit"));
+        assertEquals("0", blockedResp.getHeader("X-RateLimit-Remaining"));
+        assertEquals("60", blockedResp.getHeader("Retry-After"));
+        assertTrue(blockedResp.getContentAsString().contains("Too Many Requests"));
+        verify(filterChain, times(15)).doFilter(any(), any());
     }
 }
-

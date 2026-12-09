@@ -57,6 +57,8 @@ frontend/out/
 __pycache__/
 *.pyc
 *.pyo
+.pytest_cache/
+ai-service/.pytest_cache/
 .venv/
 env/
 venv/

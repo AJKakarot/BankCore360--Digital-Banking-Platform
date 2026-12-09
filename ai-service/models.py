@@ -1,12 +1,21 @@
 """
 SQLAlchemy models for BankCore360 AI Policy Knowledge Base.
+Supports pgvector Vector(384) storage with JSON text fallback.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, ForeignKey
 from sqlalchemy.orm import declarative_base, relationship
 
+try:
+    from pgvector.sqlalchemy import Vector
+    HAS_PGVECTOR = True
+except ImportError:
+    Vector = None
+    HAS_PGVECTOR = False
+
 Base = declarative_base()
+
 
 class PolicyDocumentModel(Base):
     __tablename__ = "policy_documents"
@@ -21,10 +30,11 @@ class PolicyDocumentModel(Base):
     ingestion_status = Column(String(20), nullable=False, default="INDEXED")
     chunk_count = Column(Integer, nullable=False, default=0)
     uploaded_by = Column(String(100), nullable=False, default="ADMIN")
-    uploaded_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-    updated_at = Column(DateTime, nullable=True, onupdate=datetime.utcnow)
+    uploaded_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, nullable=True, onupdate=lambda: datetime.now(timezone.utc))
 
     chunks = relationship("PolicyChunkModel", back_populates="document", cascade="all, delete-orphan")
+
 
 class PolicyChunkModel(Base):
     __tablename__ = "policy_chunks"
@@ -38,9 +48,9 @@ class PolicyChunkModel(Base):
     loan_type = Column(String(50), nullable=True, index=True)
     version = Column(String(20), nullable=False, default="1.0")
     is_active = Column(Boolean, nullable=False, default=True, index=True)
-    
-    # Store embedding as pgvector or JSON/string
+
+    # Real pgvector column when extension is active + JSON fallback for non-pgvector DBs
     embedding_json = Column(Text, nullable=True)
+    embedding_vector = Column(Vector(384), nullable=True) if HAS_PGVECTOR else Column(Text, nullable=True)
 
     document = relationship("PolicyDocumentModel", back_populates="chunks")
-

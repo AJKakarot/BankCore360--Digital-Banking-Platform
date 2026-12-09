@@ -31,7 +31,7 @@ public class JwtTokenProvider {
     private static final String ISSUER = "BankCore360";
     private static final String AUDIENCE = "BankCore360-Client";
 
-    @Value("${security.jwt.access-token-validity-seconds:900}")
+    @Value("${security.jwt.access-token-validity-seconds:86400}")
     private long accessTokenValiditySeconds;
 
     private RSAPrivateKey privateKey;

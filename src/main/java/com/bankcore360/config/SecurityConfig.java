@@ -68,8 +68,8 @@ public class SecurityConfig {
                                 "/actuator/**",
                                 "/api/auth/**",
                                 "/api/loans/calculator",
-                                "/api/ai/**",
-                                "/api/internal/**"
+                                "/api/ai/chat",
+                                "/api/ai/explain-emi"
                         ).permitAll()
 
                         // Protect all /api/** endpoints with mandatory authentication

@@ -60,6 +60,14 @@ class PolicyDocumentDetailResponse(PolicyDocumentResponse):
 class PolicyPublishRequest(BaseModel):
     adminUsername: Optional[str] = "ADMIN"
 
+class PolicyTextUploadRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=200)
+    text: str = Field(..., min_length=10)
+    policyCategory: str = "General Banking Policy"
+    loanType: Optional[str] = None
+    version: str = "1.0"
+    adminUsername: str = "ADMIN"
+
 # --- Chat & RAG Schemas ---
 class SourceCitation(BaseModel):
     documentId: int
@@ -69,6 +77,7 @@ class SourceCitation(BaseModel):
     pageNumber: int
     similarityScore: float
     excerpt: str
+    content: Optional[str] = None
 
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000, description="Customer question or inquiry")

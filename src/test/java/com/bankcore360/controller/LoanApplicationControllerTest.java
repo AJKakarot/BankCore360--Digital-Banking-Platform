@@ -165,5 +165,13 @@ class LoanApplicationControllerTest {
                 .andExpect(jsonPath("$.status").value("PAID"))
                 .andExpect(jsonPath("$.paymentReference").value("PAY-ABC12345"));
     }
+
+    @Test
+    @WithMockUser(username = "dev_customer", roles = {"CUSTOMER"})
+    @DisplayName("POST /api/loans/{ref}/disburse forbids CUSTOMER self-disbursement with 403")
+    void shouldForbidCustomerFromDisbursingOwnLoan() throws Exception {
+        mockMvc.perform(post("/api/loans/LN-2026-TEST01/disburse"))
+                .andExpect(status().isForbidden());
+    }
 }
 

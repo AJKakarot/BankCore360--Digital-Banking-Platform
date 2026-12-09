@@ -4,19 +4,14 @@ import com.bankcore360.dto.DocumentReviewRequest;
 import com.bankcore360.dto.LoanApplicationResponse;
 import com.bankcore360.dto.LoanDocumentResponse;
 import com.bankcore360.entity.*;
-import com.bankcore360.event.EventEnvelope;
-import com.bankcore360.event.payload.KycDocumentRejectedPayload;
-import com.bankcore360.event.payload.KycDocumentVerifiedPayload;
 import com.bankcore360.exception.InvalidDocumentException;
 import com.bankcore360.exception.InvalidLoanStateException;
 import com.bankcore360.exception.LoanApplicationNotFoundException;
 import com.bankcore360.exception.LoanDocumentNotFoundException;
-import com.bankcore360.outbox.OutboxService;
 import com.bankcore360.repository.AppUserRepository;
 import com.bankcore360.repository.LoanApplicationRepository;
 import com.bankcore360.repository.LoanDocumentRepository;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -36,9 +31,6 @@ public class CheckerLoanService {
     private final LoanAuditService loanAuditService;
     private final NotificationService notificationService;
     private final AppUserRepository appUserRepository;
-    private final OutboxService outboxService;
-
-    private static final String KYC_EVENTS_TOPIC = "kyc-events";
 
     @Autowired
     public CheckerLoanService(LoanApplicationRepository loanApplicationRepository,
@@ -46,24 +38,13 @@ public class CheckerLoanService {
                               LoanDocumentStorageService documentStorageService,
                               LoanAuditService loanAuditService,
                               NotificationService notificationService,
-                              AppUserRepository appUserRepository,
-                              OutboxService outboxService) {
+                              AppUserRepository appUserRepository) {
         this.loanApplicationRepository = loanApplicationRepository;
         this.loanDocumentRepository = loanDocumentRepository;
         this.documentStorageService = documentStorageService;
         this.loanAuditService = loanAuditService;
         this.notificationService = notificationService;
         this.appUserRepository = appUserRepository;
-        this.outboxService = outboxService;
-    }
-
-    public CheckerLoanService(LoanApplicationRepository loanApplicationRepository,
-                              LoanDocumentRepository loanDocumentRepository,
-                              LoanDocumentStorageService documentStorageService,
-                              LoanAuditService loanAuditService,
-                              NotificationService notificationService,
-                              AppUserRepository appUserRepository) {
-        this(loanApplicationRepository, loanDocumentRepository, documentStorageService, loanAuditService, notificationService, appUserRepository, null);
     }
 
     @Transactional(readOnly = true)
@@ -155,23 +136,12 @@ public class CheckerLoanService {
 
         notificationService.notifyUser(
                 app.getCustomer().getEmail(),
+                "DOCUMENT_VERIFIED",
                 "Document Verified",
                 "Your document " + doc.getDocumentType() + " for application "
-                        + app.getApplicationReference() + " was verified by reviewer.",
+                        + app.getApplicationReference() + " has been verified.",
                 app.getApplicationReference()
         );
-
-        if (outboxService != null) {
-            KycDocumentVerifiedPayload payload = new KycDocumentVerifiedPayload(
-                    savedDoc.getId(),
-                    app.getApplicationReference(),
-                    app.getCustomer().getId(),
-                    savedDoc.getDocumentType(),
-                    reviewer,
-                    savedDoc.getReviewedAt()
-            );
-            outboxService.saveEvent(KYC_EVENTS_TOPIC, EventEnvelope.create("KYC_DOCUMENT_VERIFIED", app.getApplicationReference(), payload));
-        }
 
         // If all documents for this application are now verified, transition status to DOCUMENTS_VERIFIED
         List<LoanDocument> allDocs = loanDocumentRepository.findByLoanApplicationIdOrderByUploadedAtDesc(app.getId());
@@ -231,24 +201,12 @@ public class CheckerLoanService {
 
         notificationService.notifyUser(
                 app.getCustomer().getEmail(),
+                "DOCUMENT_REJECTED",
                 "Document Rejected",
                 "Your document " + doc.getDocumentType() + " for application "
                         + app.getApplicationReference() + " was rejected. Reason: " + request.getRejectionReason().trim(),
                 app.getApplicationReference()
         );
-
-        if (outboxService != null) {
-            KycDocumentRejectedPayload payload = new KycDocumentRejectedPayload(
-                    savedDoc.getId(),
-                    app.getApplicationReference(),
-                    app.getCustomer().getId(),
-                    savedDoc.getDocumentType(),
-                    request.getRejectionReason().trim(),
-                    reviewer,
-                    savedDoc.getReviewedAt()
-            );
-            outboxService.saveEvent(KYC_EVENTS_TOPIC, EventEnvelope.create("KYC_DOCUMENT_REJECTED", app.getApplicationReference(), payload));
-        }
 
         return mapToDocumentResponse(savedDoc);
     }
@@ -301,9 +259,10 @@ public class CheckerLoanService {
 
         notificationService.notifyUser(
                 app.getCustomer().getEmail(),
-                "Application Forwarded to Manager",
-                "All your documents have been verified for application "
-                        + app.getApplicationReference() + ". Forwarded for Manager final decision.",
+                "CHECKER_VERIFIED",
+                "Documents Verified — Forwarded to Manager",
+                "Good news! All your documents for loan application "
+                        + app.getApplicationReference() + " are verified and forwarded to the Manager for final approval.",
                 app.getApplicationReference()
         );
 

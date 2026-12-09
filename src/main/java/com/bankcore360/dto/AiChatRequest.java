@@ -10,6 +10,7 @@ public class AiChatRequest {
     private String message;
 
     private String category; // e.g., "ELIGIBILITY", "DOCUMENTATION", "POLICY", "EMI"
+    private String threadId;
 
     public AiChatRequest() {
     }
@@ -17,6 +18,14 @@ public class AiChatRequest {
     public AiChatRequest(String message, String category) {
         this.message = message;
         this.category = category;
+    }
+
+    public String getThreadId() {
+        return threadId;
+    }
+
+    public void setThreadId(String threadId) {
+        this.threadId = threadId;
     }
 
     public String getMessage() {

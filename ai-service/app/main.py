@@ -1,9 +1,9 @@
 import os
-import io
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, Depends, Header, status
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import Optional, List, Dict, Any
+from typing import Optional, List
 
 try:
     from langsmith import traceable
@@ -14,8 +14,8 @@ except ImportError:
         return decorator
 
 from .graph import run_policy_graph
-from .multi_agent_graph import run_multi_agent_assistant
-from database import memory_vector_store
+from .policy_chat import run_policy_chat
+from database import memory_vector_store, db_manager
 from rag_pipeline import rag_pipeline
 from eligibility import evaluate_eligibility
 from document_intelligence import extract_document_information
@@ -26,15 +26,28 @@ from schemas import (
     DocumentExtractionResponse,
     PolicyDocumentResponse,
     PolicyDocumentDetailResponse,
-    PolicyChunkResponse
+    PolicyChunkResponse,
+    PolicyTextUploadRequest,
 )
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    rag_pipeline.seed_sample_policies()
+    yield
+
 
 app = FastAPI(
-    title="BankCore360 Loan Policy Assistant",
-    description="Official AI Assistant for BankCore360 Digital Loan Platform (Personal, Home, Education, Business loans)"
+    title="BankCore360 AI Banking Policy Assistant",
+    description="RAG-powered Banking Policy Chatbot & Admin Policy Vector Store for BankCore360",
+    lifespan=lifespan,
 )
 
-cors_origins = [o.strip() for o in os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8080").split(",") if o.strip()]
+cors_origins = [
+    o.strip()
+    for o in os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8080").split(",")
+    if o.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
@@ -55,33 +68,41 @@ class ChatRequestDto(BaseModel):
     question: Optional[str] = None
     category: Optional[str] = None
     loanType: Optional[str] = None
-    customerUsername: Optional[str] = None
-    applicationReference: Optional[str] = None
-    threadId: Optional[str] = None
+
+
+def _to_policy_response(doc: dict) -> PolicyDocumentResponse:
+    return PolicyDocumentResponse(
+        id=doc["id"],
+        title=doc["title"],
+        filename=doc["filename"],
+        category=doc["category"],
+        loanType=doc.get("loan_type"),
+        version=doc["version"],
+        isActive=doc["is_active"],
+        ingestionStatus=doc.get("ingestion_status", "INDEXED"),
+        chunkCount=doc["chunk_count"],
+        uploadedBy=doc["uploaded_by"],
+        uploadedAt=doc["uploaded_at"],
+    )
 
 
 @app.get("/")
 def home():
     return {
-        "message": "BankCore360 Multi-Agent AI Banking Assistant is running!"
+        "message": "BankCore360 AI Policy Assistant is running!",
+        "activePolicies": len([d for d in memory_vector_store.documents.values() if d.get("is_active")]),
     }
 
 
 @app.get("/api/ai/health")
 @app.get("/ai/health")
 def health_check():
+    rag_pipeline.seed_sample_policies()
     return {
         "status": "UP",
-        "service": "BankCore360 Multi-Agent AI Banking Assistant",
-        "framework": "LangGraph Supervisor",
-        "specialistAgents": [
-            "BankingKnowledgeAgent",
-            "FinancialInsightsAgent",
-            "TransactionExplanationAgent",
-            "FraudExplanationAgent",
-            "LoanAssistantAgent"
-        ],
-        "activePolicies": len([d for d in memory_vector_store.documents.values() if d.get("is_active")])
+        "service": "BankCore360 AI Banking Policy Assistant",
+        "framework": "LangGraph Policy RAG",
+        "activePolicies": len([d for d in memory_vector_store.documents.values() if d.get("is_active")]),
     }
 
 
@@ -90,46 +111,29 @@ def health_check():
 def ask_question(request: QuestionRequest):
     try:
         question = request.question.strip()
-
         if not question:
-            raise HTTPException(
-                status_code=422,
-                detail="Question cannot be empty",
-            )
-
+            raise HTTPException(status_code=422, detail="Question cannot be empty")
         return run_policy_graph(question)
-
     except HTTPException:
         raise
-
     except Exception:
-        raise HTTPException(
-            status_code=502,
-            detail="Policy assistant request failed",
-        )
+        raise HTTPException(status_code=502, detail="Policy assistant request failed")
 
 
 @app.post("/api/ai/chat")
 @app.post("/api/ai/assistant/chat")
-@traceable(name="banking-multi-agent-chat")
-async def chat_endpoint(request: ChatRequestDto, x_authenticated_user: Optional[str] = Header(None)):
+@traceable(name="banking-policy-chat")
+async def chat_endpoint(request: ChatRequestDto):
     raw_query = request.message if request.message is not None else request.question
     if raw_query is None or not raw_query.strip():
-        raise HTTPException(status_code=400, detail="Query message cannot be empty")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Query message cannot be empty")
 
-    q = raw_query.strip()
-    customer = x_authenticated_user or request.customerUsername
-
-    return await run_multi_agent_assistant(
-        query=q,
-        customer_username=customer,
-        thread_id=request.threadId
+    return await run_policy_chat(
+        query=raw_query.strip(),
+        category=request.category,
+        loan_type=request.loanType,
     )
 
-
-# ====================================================
-# 2. ELIGIBILITY & DOCUMENT EXTRACTION
-# ====================================================
 
 @app.post("/api/ai/loan/eligibility-explanation", response_model=EligibilityExplanationResponse, tags=["Calculations"])
 def calculate_and_explain_eligibility(req: EligibilityExplanationRequest):
@@ -142,8 +146,30 @@ def extract_document(req: DocumentExtractionRequest):
 
 
 # ====================================================
-# 3. ADMIN POLICY MANAGEMENT
+# ADMIN POLICY MANAGEMENT (File Upload & Text Insert)
 # ====================================================
+
+@app.get("/api/ai/admin/policies", response_model=List[PolicyDocumentResponse], tags=["Admin Policies"])
+def list_policies():
+    rag_pipeline.seed_sample_policies()
+    return [_to_policy_response(d) for d in memory_vector_store.list_documents()]
+
+
+@app.post("/api/ai/admin/policies/text", response_model=PolicyDocumentResponse, tags=["Admin Policies"])
+def add_text_policy(req: PolicyTextUploadRequest):
+    try:
+        doc = rag_pipeline.ingest_text(
+            title=req.title,
+            text=req.text,
+            category=req.policyCategory,
+            loan_type=req.loanType,
+            version=req.version,
+            uploaded_by=req.adminUsername,
+        )
+        return _to_policy_response(doc)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
 
 @app.post("/api/ai/admin/policies/upload", response_model=PolicyDocumentResponse, tags=["Admin Policies"])
 async def upload_policy_document(
@@ -152,7 +178,7 @@ async def upload_policy_document(
     policyCategory: str = Form(...),
     loanType: Optional[str] = Form(None),
     version: str = Form("1.0"),
-    adminUsername: str = Form("ADMIN")
+    adminUsername: str = Form("ADMIN"),
 ):
     contents = await file.read()
     try:
@@ -163,21 +189,9 @@ async def upload_policy_document(
             category=policyCategory,
             loan_type=loanType,
             version=version,
-            uploaded_by=adminUsername
+            uploaded_by=adminUsername,
         )
-        return PolicyDocumentResponse(
-            id=doc["id"],
-            title=doc["title"],
-            filename=doc["filename"],
-            category=doc["category"],
-            loanType=doc.get("loan_type"),
-            version=doc["version"],
-            isActive=doc["is_active"],
-            ingestionStatus=doc.get("ingestion_status", "INDEXED"),
-            chunkCount=doc["chunk_count"],
-            uploadedBy=doc["uploaded_by"],
-            uploadedAt=doc["uploaded_at"]
-        )
+        return _to_policy_response(doc)
     except Exception as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -197,7 +211,7 @@ def get_policy_document(doc_id: int):
             content=c["content"],
             category=c.get("category", doc.get("category", "Policy")),
             version=c.get("version", doc.get("version", "1.0")),
-            isActive=c["is_active"]
+            isActive=c["is_active"],
         )
         for c in memory_vector_store.chunks
         if c["document_id"] == doc_id
@@ -215,7 +229,7 @@ def get_policy_document(doc_id: int):
         chunkCount=len(doc_chunks),
         uploadedBy=doc["uploaded_by"],
         uploadedAt=doc["uploaded_at"],
-        chunks=doc_chunks
+        chunks=doc_chunks,
     )
 
 
@@ -224,19 +238,8 @@ def deactivate_policy(doc_id: int):
     doc = memory_vector_store.set_document_active(doc_id, False)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
-    return PolicyDocumentResponse(
-        id=doc["id"],
-        title=doc["title"],
-        filename=doc["filename"],
-        category=doc["category"],
-        loanType=doc.get("loan_type"),
-        version=doc["version"],
-        isActive=doc["is_active"],
-        ingestionStatus=doc.get("ingestion_status", "INDEXED"),
-        chunkCount=doc["chunk_count"],
-        uploadedBy=doc["uploaded_by"],
-        uploadedAt=doc["uploaded_at"]
-    )
+    db_manager.update_document_active_pgvector(doc_id, False)
+    return _to_policy_response(doc)
 
 
 @app.patch("/api/ai/admin/policies/{doc_id}/publish", response_model=PolicyDocumentResponse, tags=["Admin Policies"])
@@ -244,19 +247,8 @@ def publish_policy(doc_id: int):
     doc = memory_vector_store.set_document_active(doc_id, True)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
-    return PolicyDocumentResponse(
-        id=doc["id"],
-        title=doc["title"],
-        filename=doc["filename"],
-        category=doc["category"],
-        loanType=doc.get("loan_type"),
-        version=doc["version"],
-        isActive=doc["is_active"],
-        ingestionStatus=doc.get("ingestion_status", "INDEXED"),
-        chunkCount=doc["chunk_count"],
-        uploadedBy=doc["uploaded_by"],
-        uploadedAt=doc["uploaded_at"]
-    )
+    db_manager.update_document_active_pgvector(doc_id, True)
+    return _to_policy_response(doc)
 
 
 @app.delete("/api/ai/admin/policies/{doc_id}", tags=["Admin Policies"])
@@ -264,4 +256,5 @@ def delete_policy(doc_id: int):
     deleted = memory_vector_store.delete_document(doc_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Document not found")
+    db_manager.delete_document_pgvector(doc_id)
     return {"message": f"Policy {doc_id} successfully deleted."}

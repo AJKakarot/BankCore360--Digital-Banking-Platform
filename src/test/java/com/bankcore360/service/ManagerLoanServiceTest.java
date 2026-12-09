@@ -96,7 +96,7 @@ class ManagerLoanServiceTest {
                 eq("APPROVED"),
                 any()
         );
-        verify(notificationService).notifyUser(eq("john.doe@bankcore360.com"), contains("Approved"), any(), eq("LN-2026-MGR01"));
+        verify(notificationService).notifyUser(eq("john.doe@bankcore360.com"), eq("LOAN_APPROVED"), contains("Approved"), any(), eq("LN-2026-MGR01"));
     }
 
     @Test

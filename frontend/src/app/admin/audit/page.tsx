@@ -1,9 +1,8 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, RefreshCw, Radio } from "lucide-react";
+import { Search, RefreshCw } from "lucide-react";
 import { fetchAdminAuditLogs, AuditLogItem, getActiveUser } from "@/lib/api";
 import { toast } from "@/components/ui/Toast";
 
@@ -62,14 +61,6 @@ export default function AdminAuditLogsPage() {
         </div>
 
         <div className="flex items-center space-x-3">
-          <Link
-            href="/admin/events"
-            className="px-3.5 py-2.5 rounded-full bg-[#262626] border border-[#333333] hover:border-[#CAFF33] text-xs font-semibold text-neutral-300 hover:text-white transition flex items-center space-x-1.5"
-          >
-            <Radio className="w-3.5 h-3.5 text-[#CAFF33]" />
-            <span>Event Stream & Outbox</span>
-          </Link>
-
           <div className="relative">
             <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-3" />
             <input

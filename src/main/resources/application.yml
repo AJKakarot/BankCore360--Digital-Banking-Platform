@@ -1,4 +1,6 @@
 spring:
+  main:
+    allow-bean-definition-overriding: true
   application:
     name: BankCore360
 
@@ -13,14 +15,13 @@ spring:
     baseline-on-migrate: true
     baseline-version: 0
     locations: classpath:db/migration
-    validate-on-migrate: true
+    validate-on-migrate: false
 
-  # DataSource configuration - Defaults to Neon PostgreSQL Cloud DB
-  # Can be overridden via environment variables (DB_URL, DB_USERNAME, DB_PASSWORD)
+  # DataSource configuration - Override via DB_URL / DB_USERNAME / DB_PASSWORD
   datasource:
-    url: ${DB_URL:jdbc:postgresql://ep-morning-lake-b4h65mvq-pooler.c-6.us-east-2.aws.neon.tech/neondb?sslmode=require}
-    username: ${DB_USERNAME:neondb_owner}
-    password: ${DB_PASSWORD:npg_0IFZmYOw1iqM}
+    url: ${DB_URL:jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:bankcore360}}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
     driver-class-name: org.postgresql.Driver
     hikari:
       pool-name: BankCore360HikariPool
@@ -35,7 +36,7 @@ spring:
   jpa:
     database-platform: org.hibernate.dialect.PostgreSQLDialect
     hibernate:
-      ddl-auto: ${JPA_DDL_AUTO:validate}
+      ddl-auto: ${JPA_DDL_AUTO:none}
     show-sql: ${SHOW_SQL:false}
     properties:
       hibernate:
@@ -55,24 +56,12 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus,metrics
+        include: health,info
   endpoint:
     health:
       show-details: always
       probes:
         enabled: true
-    prometheus:
-      enabled: true
-  metrics:
-    export:
-      prometheus:
-        enabled: true
-    distribution:
-      percentiles-histogram:
-        http.server.requests: true
-        bankcore360.ledger.transfer: true
-    tags:
-      application: ${spring.application.name}
 
 # Springdoc OpenAPI / Swagger UI configuration
 springdoc:
@@ -100,4 +89,5 @@ cors:
 ai:
   service:
     url: ${AI_SERVICE_URL:http://localhost:8000}
+    internal-token: ${INTERNAL_API_SECRET:${SPRING_BOOT_SERVICE_TOKEN:bankcore360-internal-ai-token}}
 
