@@ -92,14 +92,20 @@ public class SecurityConfig {
     @Bean
     public org.springframework.web.cors.CorsConfigurationSource corsConfigurationSource() {
         org.springframework.web.cors.CorsConfiguration configuration = new org.springframework.web.cors.CorsConfiguration();
-        java.util.List<String> origins = java.util.Arrays.stream(allowedOriginsConfig.split(","))
+        java.util.List<String> patterns = new java.util.ArrayList<>();
+        java.util.Arrays.stream(allowedOriginsConfig.split(","))
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
-                .toList();
-        configuration.setAllowedOrigins(origins);
-        configuration.setAllowedOriginPatterns(java.util.List.of("https://*.vercel.app", "https://*.onrender.com"));
+                .forEach(patterns::add);
+        patterns.add("https://bankcore360.ajeetgupta.com");
+        patterns.add("https://*.ajeetgupta.com");
+        patterns.add("https://*.vercel.app");
+        patterns.add("https://*.onrender.com");
+        patterns.add("http://localhost:*");
+
+        configuration.setAllowedOriginPatterns(patterns);
         configuration.setAllowedMethods(java.util.List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        configuration.setAllowedHeaders(java.util.List.of("Authorization", "Content-Type", "Accept", "X-Correlation-ID", "Idempotency-Key", "X-Requested-With"));
+        configuration.setAllowedHeaders(java.util.List.of("*"));
         configuration.setExposedHeaders(java.util.List.of("Authorization", "X-Correlation-ID", "X-RateLimit-Limit", "X-RateLimit-Remaining", "Retry-After"));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);

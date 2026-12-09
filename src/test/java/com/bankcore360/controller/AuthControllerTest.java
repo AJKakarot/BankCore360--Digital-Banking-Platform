@@ -167,5 +167,17 @@ class AuthControllerTest {
                 .andExpect(jsonPath("$.status").value(401))
                 .andExpect(jsonPath("$.error").value("Unauthorized"));
     }
+
+    @Test
+    @DisplayName("OPTIONS /api/auth/login CORS preflight from custom domain bankcore360.ajeetgupta.com should succeed")
+    void shouldAllowCorsPreflightFromCustomDomain() throws Exception {
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options("/api/auth/login")
+                        .header("Origin", "https://bankcore360.ajeetgupta.com")
+                        .header("Access-Control-Request-Method", "POST")
+                        .header("Access-Control-Request-Headers", "Content-Type"))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("Access-Control-Allow-Origin", "https://bankcore360.ajeetgupta.com"));
+    }
 }
 
