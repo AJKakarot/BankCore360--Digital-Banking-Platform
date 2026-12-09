@@ -19,7 +19,9 @@ except ImportError:
 
 from rag_pipeline import rag_pipeline
 from database import memory_vector_store
+from embeddings import embedding_engine
 from app.grok_client import ask_grok
+from app.vector_viz import project_embedding_2d
 
 DISCLAIMER = (
     "Educational AI Banking Assistant guidance. "
@@ -203,12 +205,17 @@ async def run_policy_chat(
     chunks = result.get("chunks", [])
     sources = []
     relevant_policies = []
+    matched_chunk_ids = []
     for c in chunks:
         title = c.get("document_title", "Banking Policy")
         if title not in relevant_policies:
             relevant_policies.append(title)
+        chunk_id = c.get("chunk_id")
+        if chunk_id is not None:
+            matched_chunk_ids.append(chunk_id)
         content = c.get("content", "")
         sources.append({
+            "chunkId": chunk_id,
             "documentId": c.get("document_id", 0),
             "documentName": title,
             "policyCategory": c.get("category", "Policy"),
@@ -219,6 +226,9 @@ async def run_policy_chat(
             "content": content,
         })
 
+    query_vec = embedding_engine.embed_query(query.strip())
+    query_point = project_embedding_2d(query_vec)
+
     answer = result.get("answer", "")
     return {
         "response": answer,
@@ -226,6 +236,8 @@ async def run_policy_chat(
         "intent": result.get("intent", "POLICY_RAG"),
         "relevantPolicies": relevant_policies,
         "sources": sources,
+        "matchedChunkIds": matched_chunk_ids,
+        "queryPoint": query_point,
         "suggestedNextSteps": [
             "Apply for a loan with documents at /customer/apply",
             "Check your application & notifications at /customer/notifications",

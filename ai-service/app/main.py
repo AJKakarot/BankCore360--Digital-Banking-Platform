@@ -15,6 +15,7 @@ except ImportError:
 
 from .graph import run_policy_graph
 from .policy_chat import run_policy_chat
+from .vector_viz import build_vector_space_payload
 from database import memory_vector_store, db_manager
 from rag_pipeline import rag_pipeline
 from eligibility import evaluate_eligibility
@@ -143,6 +144,12 @@ def calculate_and_explain_eligibility(req: EligibilityExplanationRequest):
 @app.post("/api/ai/documents/extract", response_model=DocumentExtractionResponse, tags=["Document Intelligence"])
 def extract_document(req: DocumentExtractionRequest):
     return extract_document_information(req)
+
+
+@app.get("/api/ai/vectors", tags=["Vector Visualization"])
+def get_vector_space(highlightDocId: Optional[int] = None):
+    rag_pipeline.seed_sample_policies()
+    return build_vector_space_payload(highlight_doc_id=highlightDocId)
 
 
 # ====================================================

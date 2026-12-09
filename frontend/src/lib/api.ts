@@ -271,6 +271,7 @@ export interface AuditLogItem {
 
 // --- AI Chat Types ---
 export interface SourceCitation {
+  chunkId?: number;
   documentId?: number;
   documentName?: string;
   documentTitle?: string;
@@ -284,6 +285,39 @@ export interface SourceCitation {
   policy_id?: string;
   section?: string;
   text?: string;
+}
+
+export interface VectorPoint {
+  chunkId: number;
+  documentId: number;
+  title: string;
+  category: string;
+  chunkIndex: number;
+  preview: string;
+  x: number;
+  y: number;
+  isNew: boolean;
+}
+
+export interface VectorSpaceResponse {
+  totalDocuments: number;
+  totalChunks: number;
+  points: VectorPoint[];
+}
+
+export interface PolicyChunkItem {
+  chunkId: number;
+  documentId: number;
+  chunkIndex: number;
+  pageNumber: number;
+  content: string;
+  category: string;
+  version: string;
+  isActive: boolean;
+}
+
+export interface AiPolicyDetail extends AiPolicyItem {
+  chunks: PolicyChunkItem[];
 }
 
 export interface AiPolicyItem {
@@ -306,6 +340,8 @@ export interface AiChatResponse {
   intent?: string;
   selectedAgent?: string;
   sources?: SourceCitation[];
+  matchedChunkIds?: number[];
+  queryPoint?: { x: number; y: number } | null;
   relevantPolicies?: string[];
   suggestedNextSteps?: string[];
   guardrailWarnings?: string[];
@@ -686,6 +722,29 @@ export async function deleteAiPolicy(docId: number): Promise<void> {
   } catch {}
   const direct = await fetch(`${AI_SERVICE_API}/api/ai/admin/policies/${docId}`, { method: "DELETE" });
   if (!direct.ok) throw new Error("Failed to delete policy");
+}
+
+export async function fetchAiVectors(highlightDocId?: number): Promise<VectorSpaceResponse> {
+  const qs = highlightDocId ? `?highlightDocId=${encodeURIComponent(String(highlightDocId))}` : "";
+  try {
+    const res = await fetch(`${AI_SERVICE_API}/api/ai/vectors${qs}`);
+    if (res.ok) return await res.json();
+  } catch {}
+  return { totalDocuments: 0, totalChunks: 0, points: [] };
+}
+
+export async function fetchAiPolicyDetail(docId: number): Promise<AiPolicyDetail | null> {
+  try {
+    const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/ai/admin/policies/${docId}`, {
+      headers: getAuthHeaders(),
+    });
+    if (res.ok) return await res.json();
+  } catch {}
+  try {
+    const res = await fetch(`${AI_SERVICE_API}/api/ai/admin/policies/${docId}`);
+    if (res.ok) return await res.json();
+  } catch {}
+  return null;
 }
 
 export async function fetchAdminUsers(): Promise<any[]> {

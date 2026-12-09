@@ -145,3 +145,38 @@ def test_admin_adds_text_policy_and_user_queries_it(client):
     finally:
         client.delete(f"/api/ai/admin/policies/{doc_id}")
 
+
+def test_vector_constellation_and_query_star_projection(client):
+    payload = {
+        "title": "EV Bike Green Financing 2026",
+        "text": "BankCore360 offers Electric Two-Wheeler EV loans at 8.10% interest with 90% on-road financing.",
+        "policyCategory": "Personal Loan Policy",
+        "version": "1.0",
+        "adminUsername": "admin",
+    }
+    res = client.post("/api/ai/admin/policies/text", json=payload)
+    assert res.status_code == 200
+    doc_id = res.json()["id"]
+
+    try:
+        vec_res = client.get(f"/api/ai/vectors?highlightDocId={doc_id}")
+        assert vec_res.status_code == 200
+        vec_data = vec_res.json()
+        assert vec_data["totalChunks"] >= 1
+        highlighted = [p for p in vec_data["points"] if p["documentId"] == doc_id]
+        assert len(highlighted) >= 1
+        assert all(p["isNew"] is True for p in highlighted)
+        assert all(0 <= p["x"] <= 100 and 0 <= p["y"] <= 100 for p in highlighted)
+
+        chat_res = client.post("/api/ai/chat", json={"message": "What is the interest rate on Electric Two-Wheeler EV loans?"})
+        assert chat_res.status_code == 200
+        chat_data = chat_res.json()
+        assert chat_data.get("queryPoint") is not None
+        assert 0 <= chat_data["queryPoint"]["x"] <= 100
+        assert 0 <= chat_data["queryPoint"]["y"] <= 100
+        assert isinstance(chat_data.get("matchedChunkIds"), list)
+        assert len(chat_data["matchedChunkIds"]) >= 1
+    finally:
+        client.delete(f"/api/ai/admin/policies/{doc_id}")
+
+

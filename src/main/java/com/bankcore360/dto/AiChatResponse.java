@@ -11,6 +11,8 @@ public class AiChatResponse {
     private String selectedAgent;
     private List<String> relevantPolicies;
     private List<Map<String, Object>> sources;
+    private List<Integer> matchedChunkIds;
+    private Map<String, Double> queryPoint;
     private Map<String, Object> data;
     private List<String> suggestedNextSteps;
     private String disclaimer = "Educational AI Banking Assistant guidance. Final credit evaluation rests solely with bank Maker and Manager officials.";
@@ -95,6 +97,22 @@ public class AiChatResponse {
 
     public void setData(Map<String, Object> data) {
         this.data = data;
+    }
+
+    public List<Integer> getMatchedChunkIds() {
+        return matchedChunkIds;
+    }
+
+    public void setMatchedChunkIds(List<Integer> matchedChunkIds) {
+        this.matchedChunkIds = matchedChunkIds;
+    }
+
+    public Map<String, Double> getQueryPoint() {
+        return queryPoint;
+    }
+
+    public void setQueryPoint(Map<String, Double> queryPoint) {
+        this.queryPoint = queryPoint;
     }
 }
 

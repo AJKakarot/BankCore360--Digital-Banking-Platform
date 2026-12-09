@@ -9,9 +9,18 @@ import {
   Copy,
   Check,
   ArrowUp,
-  FileText
+  FileText,
+  X,
+  PanelRightOpen
 } from "lucide-react";
-import { askAiAssistant, AiChatResponse, SourceCitation } from "@/lib/api";
+import {
+  askAiAssistant,
+  fetchAiVectors,
+  AiChatResponse,
+  SourceCitation,
+  VectorPoint
+} from "@/lib/api";
+import VectorConstellation from "@/components/VectorConstellation";
 
 const SUGGESTED_QUESTIONS = [
   {
@@ -144,9 +153,21 @@ export default function AiAssistantPage() {
   const [loading, setLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [expandedSource, setExpandedSource] = useState<SourceCitation | null>(null);
+  const [vectorPoints, setVectorPoints] = useState<VectorPoint[]>([]);
+  const [activeQueryPoint, setActiveQueryPoint] = useState<{ x: number; y: number } | null>(null);
+  const [activeMatchedChunkIds, setActiveMatchedChunkIds] = useState<number[]>([]);
+  const [activeQueryLabel, setActiveQueryLabel] = useState<string>("");
+  const [showVectorSlide, setShowVectorSlide] = useState<boolean>(false);
+  const [userClosedSlide, setUserClosedSlide] = useState<boolean>(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    fetchAiVectors().then((vs) => {
+      if (vs?.points) setVectorPoints(vs.points);
+    });
+  }, []);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -179,6 +200,18 @@ export default function AiAssistantPage() {
       const fullText = res.response || res.answer || "No answer received from the policy assistant.";
       const aiMsgId = (Date.now() + 1).toString();
       const timestamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+      setActiveQueryPoint(res.queryPoint ?? null);
+      setActiveMatchedChunkIds(res.matchedChunkIds ?? []);
+      setActiveQueryLabel(query);
+      if (vectorPoints.length === 0) {
+        fetchAiVectors().then((vs) => {
+          if (vs?.points) setVectorPoints(vs.points);
+        });
+      }
+      if (!userClosedSlide && (res.queryPoint || (res.matchedChunkIds && res.matchedChunkIds.length > 0))) {
+        setShowVectorSlide(true);
+      }
 
       setMessages((prev) => [
         ...prev,
@@ -219,25 +252,45 @@ export default function AiAssistantPage() {
   };
 
   return (
-    <div className="bg-[#0D0D0D] text-white h-[calc(100vh-5rem)] flex flex-col overflow-hidden">
-      {/* Main Scroll Area */}
-      <main className="flex-1 overflow-y-auto px-4 py-6 scroll-smooth">
-        <div className="max-w-3xl mx-auto w-full">
-          {messages.length > 0 && (
-            <div className="flex justify-end mb-4">
+    <div className="bg-[#0D0D0D] text-white h-[calc(100vh-5rem)] flex overflow-hidden relative">
+      {/* Left Chat Column */}
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        {/* Main Scroll Area */}
+        <main className="flex-1 overflow-y-auto px-4 py-6 scroll-smooth">
+          <div className="max-w-3xl mx-auto w-full">
+            <div className="flex justify-end items-center gap-2 mb-4">
               <button
                 onClick={() => {
-                  setMessages([]);
-                  setExpandedSource(null);
+                  const next = !showVectorSlide;
+                  setShowVectorSlide(next);
+                  setUserClosedSlide(!next);
                 }}
-                className="text-xs bg-[#1A1A1A] hover:bg-[#252525] border border-[#2B2B2B] text-neutral-300 px-3 py-1.5 rounded-xl flex items-center space-x-1.5 transition"
+                className={`text-xs border px-3 py-1.5 rounded-xl flex items-center space-x-1.5 transition ${
+                  showVectorSlide
+                    ? "bg-[#CAFF33]/15 border-[#CAFF33]/50 text-[#CAFF33]"
+                    : "bg-[#1A1A1A] hover:bg-[#252525] border-[#2B2B2B] text-neutral-300"
+                }`}
               >
-                <RefreshCw className="w-3.5 h-3.5 text-[#CAFF33]" />
-                <span>New Chat</span>
+                <PanelRightOpen className="w-3.5 h-3.5 text-[#CAFF33]" />
+                <span>Vector Map</span>
               </button>
+              {messages.length > 0 && (
+                <button
+                  onClick={() => {
+                    setMessages([]);
+                    setExpandedSource(null);
+                    setActiveQueryPoint(null);
+                    setActiveMatchedChunkIds([]);
+                    setActiveQueryLabel("");
+                  }}
+                  className="text-xs bg-[#1A1A1A] hover:bg-[#252525] border border-[#2B2B2B] text-neutral-300 px-3 py-1.5 rounded-xl flex items-center space-x-1.5 transition"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 text-[#CAFF33]" />
+                  <span>New Chat</span>
+                </button>
+              )}
             </div>
-          )}
-          {messages.length === 0 ? (
+            {messages.length === 0 ? (
             <div className="min-h-[55vh] flex flex-col items-center justify-center text-center space-y-6 px-2 my-auto">
               <div className="w-14 h-14 rounded-2xl bg-[#CAFF33]/15 text-[#CAFF33] flex items-center justify-center border border-[#CAFF33]/30">
                 <Sparkles className="w-7 h-7" />
@@ -385,36 +438,72 @@ export default function AiAssistantPage() {
         </div>
       </main>
 
-      {/* Pinned Input Bar */}
-      <footer className="shrink-0 px-4 py-3 sm:pb-4 sm:pt-2 bg-[#0D0D0D] border-t border-[#1F1F1F] z-10">
-        <div className="max-w-3xl mx-auto w-full space-y-2">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleSend();
-            }}
-            className="relative flex items-center rounded-2xl bg-[#161616] border border-[#2B2B2B] focus-within:border-[#CAFF33]/70 transition"
-          >
-            <input
-              ref={inputRef}
-              type="text"
-              value={inputQuery}
-              disabled={loading}
-              onChange={(e) => setInputQuery(e.target.value)}
-              placeholder="Ask any question about loan policies, documents, eligibility, or interest rates..."
-              className="w-full px-4 py-3.5 bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none disabled:opacity-50 pr-12"
-            />
-            <button
-              type="submit"
-              disabled={loading || !inputQuery.trim()}
-              className="absolute right-2.5 p-2 rounded-xl bg-[#CAFF33] hover:bg-[#b8eb2a] text-black transition active:scale-95 disabled:opacity-20 shadow-md"
-              title="Send message"
+        {/* Pinned Input Bar */}
+        <footer className="shrink-0 px-4 py-3 sm:pb-4 sm:pt-2 bg-[#0D0D0D] border-t border-[#1F1F1F] z-10">
+          <div className="max-w-3xl mx-auto w-full space-y-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSend();
+              }}
+              className="relative flex items-center rounded-2xl bg-[#161616] border border-[#2B2B2B] focus-within:border-[#CAFF33]/70 transition"
             >
-              <ArrowUp className="w-4 h-4 stroke-[2.5]" />
+              <input
+                ref={inputRef}
+                type="text"
+                value={inputQuery}
+                disabled={loading}
+                onChange={(e) => setInputQuery(e.target.value)}
+                placeholder="Ask any question about loan policies, documents, eligibility, or interest rates..."
+                className="w-full px-4 py-3.5 bg-transparent text-sm text-white placeholder-neutral-500 focus:outline-none disabled:opacity-50 pr-12"
+              />
+              <button
+                type="submit"
+                disabled={loading || !inputQuery.trim()}
+                className="absolute right-2.5 p-2 rounded-xl bg-[#CAFF33] hover:bg-[#b8eb2a] text-black transition active:scale-95 disabled:opacity-20 shadow-md"
+                title="Send message"
+              >
+                <ArrowUp className="w-4 h-4 stroke-[2.5]" />
+              </button>
+            </form>
+          </div>
+        </footer>
+      </div>
+
+      {/* Collapsible 2D Semantic Star-Map Side Slide */}
+      {showVectorSlide && (
+        <aside className="absolute inset-y-0 right-0 z-30 w-full sm:w-[360px] lg:static lg:w-[390px] border-l border-[#262626] bg-[#121212] p-4 overflow-y-auto shrink-0 flex flex-col gap-3 shadow-2xl lg:shadow-none">
+          <div className="flex items-center justify-between border-b border-[#222222] pb-2.5">
+            <div>
+              <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#CAFF33]" />
+                <span>2D Semantic Vector Constellation</span>
+              </div>
+              <p className="text-[11px] text-neutral-400">
+                Query vector star &amp; matched policy chunks
+              </p>
+            </div>
+            <button
+              onClick={() => {
+                setShowVectorSlide(false);
+                setUserClosedSlide(true);
+              }}
+              className="p-1.5 rounded-lg bg-[#1C1C1C] hover:bg-[#262626] text-neutral-400 hover:text-white transition"
+              title="Close Vector Map"
+            >
+              <X className="w-4 h-4" />
             </button>
-          </form>
-        </div>
-      </footer>
+          </div>
+
+          <VectorConstellation
+            points={vectorPoints}
+            matchedChunkIds={activeMatchedChunkIds}
+            queryPoint={activeQueryPoint}
+            queryLabel={activeQueryLabel}
+            heightClass="h-[290px]"
+          />
+        </aside>
+      )}
     </div>
   );
 }

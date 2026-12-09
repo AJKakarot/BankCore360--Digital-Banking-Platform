@@ -12,18 +12,26 @@ import {
   FileText,
   RefreshCw,
   Bot,
-  Power
+  Power,
+  Layers,
+  Sparkles,
+  X
 } from "lucide-react";
 import { toast } from "@/components/ui/Toast";
 import {
   getActiveUser,
   AiPolicyItem,
+  AiPolicyDetail,
+  VectorPoint,
   fetchAiPolicies,
+  fetchAiPolicyDetail,
+  fetchAiVectors,
   addAiPolicyText,
   uploadAiPolicyFile,
   toggleAiPolicyStatus,
   deleteAiPolicy
 } from "@/lib/api";
+import VectorConstellation from "@/components/VectorConstellation";
 
 const CATEGORIES = [
   "Personal Loan Policy",
@@ -50,12 +58,28 @@ export default function AdminPoliciesPage() {
   const [policyText, setPolicyText] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [inspectedPolicy, setInspectedPolicy] = useState<AiPolicyDetail | null>(null);
+  const [vectorPoints, setVectorPoints] = useState<VectorPoint[]>([]);
+  const [isNewlyAddedBanner, setIsNewlyAddedBanner] = useState(false);
+
+  const inspectPolicyChunks = async (docId: number, newlyAdded: boolean) => {
+    const [detail, vs] = await Promise.all([
+      fetchAiPolicyDetail(docId),
+      fetchAiVectors(docId),
+    ]);
+    if (vs?.points) setVectorPoints(vs.points);
+    if (detail) {
+      setInspectedPolicy(detail);
+      setIsNewlyAddedBanner(newlyAdded);
+    }
+  };
 
   const loadPolicies = async () => {
     setLoading(true);
     try {
-      const data = await fetchAiPolicies();
+      const [data, vs] = await Promise.all([fetchAiPolicies(), fetchAiVectors()]);
       setPolicies(data || []);
+      if (vs?.points) setVectorPoints(vs.points);
     } finally {
       setLoading(false);
     }
@@ -98,6 +122,7 @@ export default function AdminPoliciesPage() {
       setPolicies((prev) => [created, ...prev]);
       setTitle("");
       setPolicyText("");
+      await inspectPolicyChunks(created.id, true);
       toast.dismiss(toastId);
       toast.success("Policy Added to Chatbot!", `'${created.title}' (${created.chunkCount} chunks) is now live for Q&A.`);
     } catch (err: any) {
@@ -127,6 +152,7 @@ export default function AdminPoliciesPage() {
       setTitle("");
       setSelectedFile(null);
       if (fileInputRef.current) fileInputRef.current.value = "";
+      await inspectPolicyChunks(created.id, true);
       toast.dismiss(toastId);
       toast.success("Policy File Indexed!", `'${created.title}' (${created.chunkCount} chunks) is now searchable.`);
     } catch (err: any) {
@@ -154,6 +180,10 @@ export default function AdminPoliciesPage() {
     try {
       await deleteAiPolicy(id);
       setPolicies((prev) => prev.filter((p) => p.id !== id));
+      if (inspectedPolicy?.id === id) setInspectedPolicy(null);
+      fetchAiVectors().then((vs) => {
+        if (vs?.points) setVectorPoints(vs.points);
+      });
       toast.info("Policy Removed", "Removed from vector index.");
     } catch (err: any) {
       toast.error("Delete Failed", err.message || "Could not remove policy");
@@ -314,6 +344,68 @@ export default function AdminPoliciesPage() {
         </form>
       </div>
 
+      {/* Newly Added Policy Chunks & Vector Constellation Inspector */}
+      {inspectedPolicy && (
+        <div className="bg-[#1C1C1C] border border-[#CAFF33]/40 rounded-3xl p-6 space-y-5 shadow-xl">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#262626] pb-4">
+            <div className="space-y-1">
+              <div className="inline-flex items-center space-x-2 text-xs font-bold text-[#CAFF33]">
+                <Sparkles className="w-4 h-4" />
+                <span>
+                  {isNewlyAddedBanner
+                    ? `New Policy Indexed — ${inspectedPolicy.chunks.length} Chunks Added to Vector Store`
+                    : `Indexed Policy Chunks — ${inspectedPolicy.chunks.length} Vectors`}
+                </span>
+              </div>
+              <h2 className="text-lg font-bold text-white">
+                {inspectedPolicy.title}{" "}
+                <span className="text-xs font-normal text-neutral-400">({inspectedPolicy.category})</span>
+              </h2>
+            </div>
+            <button
+              onClick={() => setInspectedPolicy(null)}
+              className="self-start sm:self-auto p-1.5 rounded-xl bg-[#141414] hover:bg-[#262626] border border-[#262626] text-neutral-400 hover:text-white transition"
+              title="Close Chunk Inspector"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
+              {inspectedPolicy.chunks.map((chunk) => (
+                <div
+                  key={chunk.chunkId}
+                  className="p-3.5 rounded-2xl bg-[#141414] border border-[#262626] space-y-1.5"
+                >
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="font-mono font-bold text-[#CAFF33]">
+                      Chunk #{chunk.chunkIndex} · Vector ID #{chunk.chunkId}
+                    </span>
+                    <span className="text-emerald-400 font-semibold">Indexed</span>
+                  </div>
+                  <p className="text-xs text-neutral-300 leading-relaxed whitespace-pre-wrap">
+                    {chunk.content}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div>
+              <div className="text-xs font-semibold text-neutral-300 mb-2 flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-[#CAFF33]" />
+                <span>Vector Constellation (New Chunks Highlighted Green)</span>
+              </div>
+              <VectorConstellation
+                points={vectorPoints}
+                highlightDocId={inspectedPolicy.id}
+                heightClass="h-[290px]"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Live Indexed Policies Table */}
       <div className="bg-[#1C1C1C] border border-[#262626] rounded-2xl shadow-xl overflow-x-auto">
         <table className="w-full text-left text-xs min-w-[640px]">
@@ -360,6 +452,13 @@ export default function AdminPoliciesPage() {
                     </span>
                   </td>
                   <td className="p-4 text-right space-x-2">
+                    <button
+                      onClick={() => inspectPolicyChunks(p.id, false)}
+                      className="p-1.5 text-neutral-400 hover:text-[#CAFF33] transition"
+                      title="View Chunks & Vector Stars"
+                    >
+                      <Layers className="w-4 h-4" />
+                    </button>
                     <button
                       onClick={() => handleToggleActive(p)}
                       className="p-1.5 text-neutral-400 hover:text-[#CAFF33] transition"
