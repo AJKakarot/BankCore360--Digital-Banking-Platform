@@ -128,7 +128,8 @@ export default function CheckerDashboard() {
       } else {
         setQueue([]);
       }
-    } catch {
+    } catch (err: any) {
+      toast.error("Failed to Load Checker Queue", err.message || "Please ensure you are logged in as Checker.");
       setQueue([]);
     } finally {
       setLoading(false);
@@ -152,8 +153,9 @@ export default function CheckerDashboard() {
     try {
       await verifyCheckerDocument(docId, "Verified against KYC standards");
       toast.success("Document Verified!", "Marked compliant per standard KYC guidelines");
-    } catch {
-      toast.info("Document Verified (Local)", "Status updated in review workspace");
+    } catch (err: any) {
+      toast.error("Verification Failed", err.message || "Could not verify document on server.");
+      return;
     }
     setQueue((prev) =>
       prev.map((app) => ({
@@ -177,8 +179,9 @@ export default function CheckerDashboard() {
     try {
       await rejectCheckerDocument(rejectModalDoc, rejectReason.trim());
       toast.error("Document Rejected", `Reason: ${rejectReason.trim()}`);
-    } catch {
-      toast.error("Document Rejected (Local)", `Reason: ${rejectReason.trim()}`);
+    } catch (err: any) {
+      toast.error("Rejection Failed", err.message || "Could not reject document on server.");
+      return;
     }
     setQueue((prev) =>
       prev.map((app) => ({
@@ -207,8 +210,9 @@ export default function CheckerDashboard() {
     try {
       await forwardToManager(appId, "Documents verified by checker");
       toast.success("Forwarded to Manager!", "Application forwarded to Credit Manager for final sanction");
-    } catch {
-      toast.success("Forwarded to Manager!", "Application forwarded to Credit Manager for final sanction");
+    } catch (err: any) {
+      toast.error("Forward Failed", err.message || "Could not forward application to Manager.");
+      return;
     }
     setQueue((prev) => prev.filter((a) => a.id !== appId));
     setSelectedApp(null);

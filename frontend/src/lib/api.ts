@@ -390,28 +390,15 @@ export async function submitLoanApplication(data: {
 
   let res: Response;
   try {
-    res = await fetch(`${SPRING_BOOT_API}/api/loans/apply`, {
+    res = await fetchWithAuth(`${SPRING_BOOT_API}/api/loans/apply`, {
       method: "POST",
       headers: getRoleAuthHeaders("CUSTOMER"),
       body: JSON.stringify(data),
     });
-  } catch (netErr: any) {
-    // If backend is unreachable in local offline testing, allow seamless fallback
-    const fallbackApp: LoanApplication = {
-      id: Date.now(),
-      applicationReference: "LN-" + new Date().getFullYear() + "-" + Math.random().toString(36).substring(2, 8).toUpperCase(),
-      customerId: 8,
-      customerFullName: session?.username || "Customer",
-      customerEmail: session?.email || `${session?.username || "customer"}@bankcore360.com`,
-      loanType: data.loanType as any,
-      requestedAmount: data.requestedAmount,
-      tenureMonths: data.tenureMonths,
-      purpose: data.purpose,
-      status: "SUBMITTED",
-      submittedAt: new Date().toISOString(),
-    };
-    saveApplicationLocally(fallbackApp);
-    return fallbackApp;
+  } catch {
+    throw new Error(
+      `Cannot connect to BankCore360 backend at ${SPRING_BOOT_API}. Please wait a few seconds if Render is waking up and try again.`
+    );
   }
 
   if (!res.ok) {
@@ -500,39 +487,32 @@ export async function uploadLoanDocument(
   formData.append("documentType", documentType);
   formData.append("file", file);
 
-  let createdDoc: LoanDocument | null = null;
+  let res: Response;
   try {
     const token = session?.accessToken || session?.token;
     const uploadHeaders: Record<string, string> = {};
     if (token) {
       uploadHeaders["Authorization"] = token.startsWith("Bearer ") ? token : `Bearer ${token}`;
     }
-    const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/loans/${encodeURIComponent(reference)}/documents`, {
+    res = await fetchWithAuth(`${SPRING_BOOT_API}/api/loans/${encodeURIComponent(reference)}/documents`, {
       method: "POST",
       headers: uploadHeaders,
       body: formData,
     });
-    if (res.ok) {
-      createdDoc = await res.json();
-    }
   } catch {
-    // Fallback handled below
+    throw new Error(
+      `Cannot upload document to BankCore360 backend at ${SPRING_BOOT_API}. Please check connection and retry.`
+    );
   }
 
-  if (!createdDoc) {
-    createdDoc = {
-      id: Date.now(),
-      loanApplicationId: 101,
-      applicationReference: reference,
-      documentType: documentType,
-      fileName: file.name,
-      fileSize: file.size,
-      documentStatus: "PENDING",
-      uploadedAt: new Date().toISOString(),
-    };
+  if (!res.ok) {
+    const errData = await res.json().catch(() => ({}));
+    throw new Error(errData.message || `Server returned ${res.status}: Failed to upload ${file.name}`);
   }
 
-  // Persist locally for instant preview & multi-session demo resilience
+  const createdDoc: LoanDocument = await res.json();
+
+  // Persist local preview URL only for instant browser preview (using the real backend document ID)
   if (typeof window !== "undefined") {
     try {
       const raw = localStorage.getItem("bankcore360_uploaded_docs") || "{}";
@@ -543,7 +523,7 @@ export async function uploadLoanDocument(
         previewUrl = URL.createObjectURL(file);
       } catch {}
       const docToSave = { ...createdDoc, previewUrl };
-      store[reference] = store[reference].filter((d: any) => d.fileName !== createdDoc!.fileName);
+      store[reference] = store[reference].filter((d: any) => d.fileName !== createdDoc.fileName);
       store[reference].unshift(docToSave);
       localStorage.setItem("bankcore360_uploaded_docs", JSON.stringify(store));
     } catch {}
@@ -866,205 +846,137 @@ export async function fetchAdminAuditLogs(page = 0, size = 20): Promise<{ conten
 }
 
 export async function fetchCheckerPendingApplications(): Promise<LoanApplication[]> {
-  let serverApps: LoanApplication[] = [];
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/checker/loans/pending`, {
-      headers: getRoleAuthHeaders("CHECKER"),
-    });
-    if (res.ok) serverApps = await res.json();
-  } catch {
-    // Fallback
+  const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/checker/loans/pending`, {
+    headers: getRoleAuthHeaders("CHECKER"),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || `Failed to load checker queue (${res.status})`);
   }
-
-  // Merge with locally tracked active applications
-  let localApps: LoanApplication[] = [];
-  if (typeof window !== "undefined") {
-    try {
-      const raw = localStorage.getItem("bankcore360_active_applications");
-      if (raw) {
-        localApps = JSON.parse(raw);
-      }
-    } catch {}
-  }
-
-  const map = new Map<string, LoanApplication>();
-  // Prioritize newly created applications so they show at the top of the queue
-  for (const a of localApps) {
-    if (a.status === "SUBMITTED" || a.status === "UNDER_REVIEW") {
-      map.set(a.applicationReference, a);
-    }
-  }
-  for (const a of serverApps) {
-    if (a.status === "SUBMITTED" || a.status === "UNDER_REVIEW") {
-      map.set(a.applicationReference, a);
-    }
-  }
-
-  return Array.from(map.values());
+  const serverApps: LoanApplication[] = await res.json();
+  return serverApps.filter(
+    (a) => a.status === "SUBMITTED" || a.status === "UNDER_REVIEW" || a.status === "DOCUMENTS_VERIFIED"
+  );
 }
 
 export async function fetchCheckerLoanDocuments(
   applicationId: number,
   applicationReference?: string
 ): Promise<LoanDocument[]> {
-  let serverDocs: LoanDocument[] = [];
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/checker/loans/${applicationId}/documents`, {
-      headers: getRoleAuthHeaders("CHECKER"),
-    });
-    if (res.ok) serverDocs = await res.json();
-  } catch {
-    // Backend offline fallback
+  const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/checker/loans/${applicationId}/documents`, {
+    headers: getRoleAuthHeaders("CHECKER"),
+  });
+  if (!res.ok) {
+    return [];
   }
+  const serverDocs: LoanDocument[] = await res.json();
 
-  let localDocs: LoanDocument[] = [];
+  // Attach local blob previewUrl if available for same filename (never invent fake document IDs)
+  let previewByName = new Map<string, string>();
   if (applicationReference && typeof window !== "undefined") {
     try {
       const raw = localStorage.getItem("bankcore360_uploaded_docs");
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed[applicationReference]) {
-          localDocs = parsed[applicationReference];
+        for (const d of parsed[applicationReference] || []) {
+          if (d?.fileName && d?.previewUrl) {
+            previewByName.set(d.fileName, d.previewUrl);
+          }
         }
       }
     } catch {}
   }
 
-  const map = new Map<string, LoanDocument>();
-  for (const d of serverDocs) {
-    map.set(d.fileName, d);
-  }
-  for (const d of localDocs) {
-    if (!map.has(d.fileName)) {
-      map.set(d.fileName, d);
-    }
-  }
-
-  return Array.from(map.values());
+  return serverDocs.map((d) => ({
+    ...d,
+    previewUrl: d.previewUrl || previewByName.get(d.fileName),
+  }));
 }
 
 export async function verifyCheckerDocument(docId: number, remarks?: string): Promise<any> {
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/checker/documents/${docId}/verify`, {
-      method: "PATCH",
-      headers: getRoleAuthHeaders("CHECKER"),
-      body: JSON.stringify({ remarks: remarks || "KYC verified per standard credit policy" }),
-    });
-    if (res.ok) return await res.json();
-  } catch {
-    // fallback
+  const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/checker/documents/${docId}/verify`, {
+    method: "PATCH",
+    headers: getRoleAuthHeaders("CHECKER"),
+    body: JSON.stringify({ remarks: remarks || "KYC verified per standard credit policy" }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || `Failed to verify document (${res.status})`);
   }
-
-  if (typeof window !== "undefined") {
-    try {
-      const raw = localStorage.getItem("bankcore360_uploaded_docs");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        for (const ref in parsed) {
-          parsed[ref] = parsed[ref].map((d: any) =>
-            d.id === docId ? { ...d, documentStatus: "VERIFIED", remarks } : d
-          );
-        }
-        localStorage.setItem("bankcore360_uploaded_docs", JSON.stringify(parsed));
-      }
-    } catch {}
-  }
-
-  return { id: docId, documentStatus: "VERIFIED", remarks };
+  return res.json();
 }
 
 export async function rejectCheckerDocument(docId: number, rejectionReason: string): Promise<any> {
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/checker/documents/${docId}/reject`, {
-      method: "PATCH",
-      headers: getRoleAuthHeaders("CHECKER"),
-      body: JSON.stringify({ rejectionReason }),
-    });
-    if (res.ok) return await res.json();
-  } catch {
-    // fallback
+  const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/checker/documents/${docId}/reject`, {
+    method: "PATCH",
+    headers: getRoleAuthHeaders("CHECKER"),
+    body: JSON.stringify({ rejectionReason }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || `Failed to reject document (${res.status})`);
   }
-
-  if (typeof window !== "undefined") {
-    try {
-      const raw = localStorage.getItem("bankcore360_uploaded_docs");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        for (const ref in parsed) {
-          parsed[ref] = parsed[ref].map((d: any) =>
-            d.id === docId ? { ...d, documentStatus: "REJECTED", rejectionReason } : d
-          );
-        }
-        localStorage.setItem("bankcore360_uploaded_docs", JSON.stringify(parsed));
-      }
-    } catch {}
-  }
-
-  return { id: docId, documentStatus: "REJECTED", rejectionReason };
+  return res.json();
 }
 
 export async function forwardToManager(appId: number, remarks?: string): Promise<any> {
-  let serverRes = null;
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/checker/loans/${appId}/forward?remarks=${encodeURIComponent(remarks || "")}`, {
+  const res = await fetchWithAuth(
+    `${SPRING_BOOT_API}/api/checker/loans/${appId}/forward?remarks=${encodeURIComponent(remarks || "")}`,
+    {
       method: "POST",
       headers: getRoleAuthHeaders("CHECKER"),
-    });
-    if (res.ok) serverRes = await res.json();
-  } catch {
-    // fallback
+    }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || `Failed to forward application to Manager (${res.status})`);
   }
+  const serverRes = await res.json();
 
   if (typeof window !== "undefined") {
     try {
       const raw = localStorage.getItem("bankcore360_active_applications");
       if (raw) {
         const list = JSON.parse(raw);
-        const updated = list.map((a: any) =>
-          a.id === appId
-            ? { ...a, status: "PENDING_MANAGER_APPROVAL", checkerRemarks: remarks }
-            : a
-        );
+        const updated = list.map((a: any) => (a.id === appId ? { ...a, ...serverRes } : a));
         localStorage.setItem("bankcore360_active_applications", JSON.stringify(updated));
       }
     } catch {}
   }
 
-  return serverRes || { id: appId, status: "PENDING_MANAGER_APPROVAL" };
+  return serverRes;
 }
 
 export async function fetchManagerPendingApplications(): Promise<LoanApplication[]> {
-  let serverApps: LoanApplication[] = [];
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/manager/loans/pending`, {
-      headers: getRoleAuthHeaders("MANAGER"),
-    });
-    if (res.ok) serverApps = await res.json();
-  } catch {
-    // Fallback
+  const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/manager/loans/pending`, {
+    headers: getRoleAuthHeaders("MANAGER"),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.message || `Failed to fetch Manager queue (${res.status})`);
   }
+  const serverApps: LoanApplication[] = await res.json();
 
-  let localApps: LoanApplication[] = [];
+  // Purge stale localStorage PENDING_MANAGER_APPROVAL entries so phantom SUBMITTED loans never appear
   if (typeof window !== "undefined") {
     try {
+      const validIds = new Set(serverApps.map((a) => a.id));
       const raw = localStorage.getItem("bankcore360_active_applications");
       if (raw) {
-        localApps = JSON.parse(raw).filter((a: any) => a.status === "PENDING_MANAGER_APPROVAL");
+        const list = JSON.parse(raw);
+        const cleaned = list.filter(
+          (a: any) => a.status !== "PENDING_MANAGER_APPROVAL" || validIds.has(a.id)
+        );
+        localStorage.setItem("bankcore360_active_applications", JSON.stringify(cleaned));
       }
     } catch {}
   }
 
-  const map = new Map<string, LoanApplication>();
-  for (const a of serverApps) map.set(a.applicationReference, a);
-  for (const a of localApps) {
-    if (!map.has(a.applicationReference)) map.set(a.applicationReference, a);
-  }
-
-  return Array.from(map.values());
+  return serverApps;
 }
 
 export async function approveManagerApplication(appId: number, data: { approvedAmount: number; interestRate: number; approvedTenureMonths: number; managerRemarks?: string; autoDisburse?: boolean }): Promise<any> {
-  const res = await fetch(`${SPRING_BOOT_API}/api/manager/loans/${appId}/approve`, {
+  const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/manager/loans/${appId}/approve`, {
     method: "PATCH",
     headers: getRoleAuthHeaders("MANAGER"),
     body: JSON.stringify(data),
@@ -1077,7 +989,7 @@ export async function approveManagerApplication(appId: number, data: { approvedA
 }
 
 export async function rejectManagerApplication(appId: number, rejectionReason: string): Promise<any> {
-  const res = await fetch(`${SPRING_BOOT_API}/api/manager/loans/${appId}/reject`, {
+  const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/manager/loans/${appId}/reject`, {
     method: "PATCH",
     headers: getRoleAuthHeaders("MANAGER"),
     body: JSON.stringify({ rejectionReason }),
@@ -1090,33 +1002,11 @@ export async function rejectManagerApplication(appId: number, rejectionReason: s
 }
 
 export async function fetchManagerApprovedApplications(): Promise<LoanApplication[]> {
-  let serverApps: LoanApplication[] = [];
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/manager/loans/approved`, {
-      headers: getRoleAuthHeaders("MANAGER"),
-    });
-    if (res.ok) serverApps = await res.json();
-  } catch {
-    // Fallback
-  }
-
-  let localApps: LoanApplication[] = [];
-  if (typeof window !== "undefined") {
-    try {
-      const raw = localStorage.getItem("bankcore360_active_applications");
-      if (raw) {
-        localApps = JSON.parse(raw).filter((a: any) => a.status === "APPROVED");
-      }
-    } catch {}
-  }
-
-  const map = new Map<string, LoanApplication>();
-  for (const a of serverApps) map.set(a.applicationReference, a);
-  for (const a of localApps) {
-    if (!map.has(a.applicationReference)) map.set(a.applicationReference, a);
-  }
-
-  return Array.from(map.values());
+  const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/manager/loans/approved`, {
+    headers: getRoleAuthHeaders("MANAGER"),
+  });
+  if (!res.ok) return [];
+  return res.json();
 }
 
 // --- Notifications APIs ---

@@ -29,7 +29,7 @@ public class CheckerLoanController {
     }
 
     @GetMapping("/loans/pending")
-    @Operation(summary = "Get pending loan applications for checker review", description = "Returns applications in SUBMITTED or UNDER_REVIEW state")
+    @Operation(summary = "Get pending loan applications for checker review", description = "Returns applications in SUBMITTED, UNDER_REVIEW, or DOCUMENTS_VERIFIED state")
     public ResponseEntity<List<LoanApplicationResponse>> getPendingApplications() {
         List<LoanApplicationResponse> applications = checkerLoanService.getPendingApplications();
         return ResponseEntity.ok(applications);

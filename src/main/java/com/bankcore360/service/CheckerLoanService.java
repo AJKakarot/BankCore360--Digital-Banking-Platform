@@ -50,7 +50,7 @@ public class CheckerLoanService {
     @Transactional(readOnly = true)
     public List<LoanApplicationResponse> getPendingApplications() {
         return loanApplicationRepository.findByStatusInOrderBySubmittedAtAsc(
-                List.of(LoanStatus.SUBMITTED, LoanStatus.UNDER_REVIEW)
+                List.of(LoanStatus.SUBMITTED, LoanStatus.UNDER_REVIEW, LoanStatus.DOCUMENTS_VERIFIED)
         ).stream().map(this::mapToResponse).toList();
     }
 
