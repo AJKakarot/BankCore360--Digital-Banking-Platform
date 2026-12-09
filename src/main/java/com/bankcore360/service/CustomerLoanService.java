@@ -1,41 +1,31 @@
 package com.bankcore360.service;
 
-import com.bankcore360.dto.DisbursementResponse;
 import com.bankcore360.dto.LoanApplicationRequest;
 import com.bankcore360.dto.LoanApplicationResponse;
 import com.bankcore360.dto.LoanDocumentResponse;
-import com.bankcore360.dto.LoanRepaymentResponse;
 import com.bankcore360.entity.*;
-import com.bankcore360.exception.CustomerNotFoundException;
 import com.bankcore360.exception.InvalidLoanStateException;
 import com.bankcore360.exception.LoanApplicationNotFoundException;
 import com.bankcore360.exception.LoanDocumentNotFoundException;
-import com.bankcore360.repository.*;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
+import com.bankcore360.repository.AppUserRepository;
+import com.bankcore360.repository.CustomerRepository;
+import com.bankcore360.repository.LoanApplicationRepository;
+import com.bankcore360.repository.LoanDocumentRepository;
 import org.springframework.core.io.Resource;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
-import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
-import java.util.UUID;
 
 @Service
 public class CustomerLoanService {
 
     private final LoanApplicationRepository loanApplicationRepository;
     private final LoanDocumentRepository loanDocumentRepository;
-    private final LoanRepaymentRepository loanRepaymentRepository;
     private final CustomerRepository customerRepository;
     private final AppUserRepository appUserRepository;
     private final LoanApplicationReferenceGenerator referenceGenerator;
@@ -43,13 +33,8 @@ public class CustomerLoanService {
     private final LoanAuditService loanAuditService;
     private final NotificationService notificationService;
 
-    @Autowired(required = false)
-    private ManagerLoanService managerLoanService;
-
-    @Autowired
     public CustomerLoanService(LoanApplicationRepository loanApplicationRepository,
                                LoanDocumentRepository loanDocumentRepository,
-                               LoanRepaymentRepository loanRepaymentRepository,
                                CustomerRepository customerRepository,
                                AppUserRepository appUserRepository,
                                LoanApplicationReferenceGenerator referenceGenerator,
@@ -58,7 +43,6 @@ public class CustomerLoanService {
                                NotificationService notificationService) {
         this.loanApplicationRepository = loanApplicationRepository;
         this.loanDocumentRepository = loanDocumentRepository;
-        this.loanRepaymentRepository = loanRepaymentRepository;
         this.customerRepository = customerRepository;
         this.appUserRepository = appUserRepository;
         this.referenceGenerator = referenceGenerator;
@@ -70,7 +54,6 @@ public class CustomerLoanService {
     @Transactional
     public LoanApplicationResponse applyLoan(LoanApplicationRequest request, Authentication auth) {
         Customer customer = resolveCustomerFromAuth(auth);
-
         String reference = referenceGenerator.generateUniqueReference();
 
         LoanApplication loanApp = new LoanApplication(
@@ -100,7 +83,7 @@ public class CustomerLoanService {
                 "LOAN_SUBMITTED",
                 "Loan Application Submitted",
                 "Your loan application " + reference + " of ₹" + request.getRequestedAmount()
-                        + " (" + request.getLoanType() + ") has been submitted successfully. Please upload your documents for verification.",
+                        + " (" + request.getLoanType() + ") has been submitted and sent to Checker for verification.",
                 reference
         );
 
@@ -122,7 +105,6 @@ public class CustomerLoanService {
                 .orElseThrow(() -> new LoanApplicationNotFoundException("Loan application with reference " + reference + " not found"));
 
         validateApplicationAccess(auth, loanApp);
-
         return mapToResponse(loanApp);
     }
 
@@ -134,7 +116,7 @@ public class CustomerLoanService {
 
         validateApplicationOwnership(auth, loanApp);
 
-        if (loanApp.getStatus() == LoanStatus.REJECTED || loanApp.getStatus() == LoanStatus.DISBURSED) {
+        if (loanApp.getStatus() == LoanStatus.REJECTED || loanApp.getStatus() == LoanStatus.APPROVED) {
             throw new InvalidLoanStateException("Cannot upload documents to a loan application in status: " + loanApp.getStatus());
         }
 
@@ -160,13 +142,6 @@ public class CustomerLoanService {
                 null,
                 savedDoc.getDocumentStatus().name(),
                 "Uploaded document: " + documentType + " (" + savedDoc.getFileName() + ")"
-        );
-
-        notificationService.notifyUser(
-                principalName,
-                "Document Uploaded",
-                "Your document " + documentType + " was uploaded for application " + reference + ".",
-                reference
         );
 
         return mapToDocumentResponse(savedDoc);
@@ -199,218 +174,12 @@ public class CustomerLoanService {
         return documentStorageService.loadFileAsResource(doc.getStorageReference());
     }
 
-    @Transactional(readOnly = true)
-    public List<LoanRepaymentResponse> getRepaymentSchedule(String reference, Authentication auth) {
-        LoanApplication loanApp = loanApplicationRepository.findByApplicationReference(reference)
-                .orElseThrow(() -> new LoanApplicationNotFoundException("Loan application with reference " + reference + " not found"));
-
-        validateApplicationAccess(auth, loanApp);
-
-        return loanRepaymentRepository.findByLoanApplicationApplicationReferenceOrderByInstallmentNumberAsc(reference)
-                .stream()
-                .map(this::mapToRepaymentResponse)
-                .toList();
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public LoanRepaymentResponse payEmiInstallment(String reference, Long repaymentId, Authentication auth) {
-        return payEmiInstallment(reference, repaymentId, "SIMULATED_GATEWAY", auth);
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public LoanRepaymentResponse payEmiInstallment(String reference, Long repaymentId, String paymentMode, Authentication auth) {
-        LoanApplication loanApp = loanApplicationRepository.findByApplicationReference(reference)
-                .orElseThrow(() -> new LoanApplicationNotFoundException("Loan application with reference " + reference + " not found"));
-
-        validateApplicationOwnership(auth, loanApp);
-
-        if (loanApp.getStatus() != LoanStatus.DISBURSED) {
-            throw new InvalidLoanStateException("Repayments can only be made on DISBURSED loan applications.");
-        }
-
-        LoanRepayment installment = loanRepaymentRepository.findById(repaymentId)
-                .filter(r -> r.getLoanApplication().getId().equals(loanApp.getId()))
-                .orElseThrow(() -> new LoanApplicationNotFoundException("Installment ID " + repaymentId + " not found"));
-
-        if (installment.getStatus() == RepaymentStatus.PAID) {
-            throw new InvalidLoanStateException("Installment #" + installment.getInstallmentNumber() + " is already paid.");
-        }
-
-        BigDecimal totalPayable = installment.getTotalPayableAmount();
-        String principalName = auth != null ? auth.getName() : "CUSTOMER";
-        String effectiveMode = (paymentMode != null && !paymentMode.isBlank()) ? paymentMode : "SIMULATED_GATEWAY";
-
-        installment.setStatus(RepaymentStatus.PAID);
-        installment.setPaidAt(LocalDateTime.now());
-        installment.setPaymentReference("PAY-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase());
-
-        LoanRepayment savedRepayment = loanRepaymentRepository.save(installment);
-
-        // Check if all installments are paid to complete the loan
-        long unpaidCount = loanRepaymentRepository.countByLoanApplicationIdAndStatus(loanApp.getId(), RepaymentStatus.UPCOMING)
-                + loanRepaymentRepository.countByLoanApplicationIdAndStatus(loanApp.getId(), RepaymentStatus.OVERDUE);
-        if (unpaidCount == 0) {
-            loanApp.setStatus(LoanStatus.CLOSED);
-            loanApplicationRepository.save(loanApp);
-        }
-
-        loanAuditService.logAction(
-                reference,
-                principalName,
-                "ROLE_CUSTOMER",
-                "EMI_INSTALLMENT_PAID",
-                RepaymentStatus.UPCOMING.name(),
-                RepaymentStatus.PAID.name(),
-                "Paid installment #" + savedRepayment.getInstallmentNumber() + " total amount ₹" + totalPayable
-                        + " via " + effectiveMode
-                        + (savedRepayment.getLatePenaltyAmount().compareTo(BigDecimal.ZERO) > 0 ? " (includes late fee ₹" + savedRepayment.getLatePenaltyAmount() + ")" : "")
-        );
-
-        notificationService.notifyUserWithAction(
-                principalName,
-                "PAYMENT_SUCCESS",
-                "✅ EMI Payment Successful (" + effectiveMode + ")",
-                "Successfully received ₹" + totalPayable + " for installment #"
-                        + savedRepayment.getInstallmentNumber() + " of loan " + reference + " via " + effectiveMode + ". Ref: "
-                        + savedRepayment.getPaymentReference() + ".",
-                reference,
-                "/customer/dashboard",
-                "View Receipt",
-                "{\"paymentReference\":\"" + savedRepayment.getPaymentReference() + "\"}"
-        );
-
-        return mapToRepaymentResponse(savedRepayment);
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public LoanRepaymentResponse payRepaymentById(Long repaymentId, Authentication auth) {
-        return payRepaymentById(repaymentId, "SIMULATED_GATEWAY", auth);
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public LoanRepaymentResponse payRepaymentById(Long repaymentId, String paymentMode, Authentication auth) {
-        LoanRepayment installment = loanRepaymentRepository.findById(repaymentId)
-                .orElseThrow(() -> new LoanApplicationNotFoundException("Installment ID " + repaymentId + " not found"));
-        return payEmiInstallment(installment.getLoanApplication().getApplicationReference(), repaymentId, paymentMode, auth);
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public DisbursementResponse disburseApprovedLoan(String reference, Authentication auth) {
-        LoanApplication loanApp = loanApplicationRepository.findByApplicationReference(reference)
-                .orElseThrow(() -> new LoanApplicationNotFoundException("Loan application with reference " + reference + " not found"));
-
-        validateApplicationAccess(auth, loanApp);
-
-        if (loanApp.getStatus() == LoanStatus.DISBURSED) {
-            String accNum = "3601" + String.format("%08d", loanApp.getCustomer().getId());
-            return new DisbursementResponse(
-                    loanApp.getApplicationReference(),
-                    loanApp.getDisbursementReference() != null ? loanApp.getDisbursementReference() : ("DSB-" + loanApp.getApplicationReference()),
-                    loanApp.getApprovedAmount() != null ? loanApp.getApprovedAmount() : loanApp.getRequestedAmount(),
-                    loanApp.getDisbursedAt() != null ? loanApp.getDisbursedAt() : LocalDateTime.now(),
-                    loanApp.getDisbursedBy() != null ? loanApp.getDisbursedBy() : "MANAGER",
-                    accNum,
-                    loanApp.getStatus().name()
-            );
-        }
-
-        if (loanApp.getStatus() != LoanStatus.APPROVED) {
-            throw new InvalidLoanStateException("Application is in status " + loanApp.getStatus()
-                    + ". Only APPROVED loans can be disbursed.");
-        }
-
-        if (managerLoanService != null) {
-            return managerLoanService.disburseLoan(loanApp.getId(), null);
-        }
-        throw new IllegalStateException("Disbursement service is unavailable");
-    }
-
-    @Transactional(readOnly = true)
-    public List<LoanRepaymentResponse> getCustomerRepayments(Authentication auth) {
-        Customer customer = resolveCustomerFromAuth(auth);
-        List<LoanApplication> apps = loanApplicationRepository.findByCustomerOrderBySubmittedAtDesc(customer);
-        if (apps.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<Long> appIds = apps.stream().map(LoanApplication::getId).toList();
-        return loanRepaymentRepository.findByLoanApplicationIdInOrderByDueDateAsc(appIds)
-                .stream()
-                .map(this::mapToRepaymentResponse)
-                .toList();
-    }
-
-    @Scheduled(cron = "0 0 1 * * ?") // Daily at 1:00 AM
-    @Transactional
-    public int triggerMonthlyOverdueAndReminders() {
-        LocalDate today = LocalDate.now();
-        List<LoanRepayment> nonPaidRepayments = loanRepaymentRepository.findByStatusNot(RepaymentStatus.PAID);
-        int actionsTaken = 0;
-
-        for (LoanRepayment rep : nonPaidRepayments) {
-            LoanApplication app = rep.getLoanApplication();
-            if (app == null) continue;
-            Customer cust = app.getCustomer();
-            String recipient = cust != null ? cust.getEmail() : "customer";
-            String loanRef = app.getApplicationReference();
-
-            // 1. OVERDUE CONDITION: Due date has passed and still not PAID
-            if (rep.getDueDate().isBefore(today)) {
-                if (rep.getStatus() != RepaymentStatus.OVERDUE) {
-                    rep.setStatus(RepaymentStatus.OVERDUE);
-                }
-                // Apply late penalty fee if not yet applied (flat ₹500 or 2% of EMI, min ₹500)
-                if (rep.getLatePenaltyAmount() == null || rep.getLatePenaltyAmount().compareTo(BigDecimal.ZERO) == 0) {
-                    BigDecimal calculatedPenalty = rep.getEmiAmount().multiply(new BigDecimal("0.02"))
-                            .max(new BigDecimal("500.00"))
-                            .setScale(2, RoundingMode.HALF_UP);
-                    rep.setLatePenaltyAmount(calculatedPenalty);
-                    loanRepaymentRepository.save(rep);
-                }
-
-                BigDecimal totalPayable = rep.getTotalPayableAmount();
-                notificationService.notifyUserWithAction(
-                        recipient,
-                        "EMI_OVERDUE",
-                        "🚨 Overdue Warning: Late Penalty ₹" + rep.getLatePenaltyAmount() + " Added",
-                        "Your monthly EMI installment #" + rep.getInstallmentNumber() + " of ₹" + rep.getEmiAmount()
-                                + " for loan " + loanRef + " was due on " + rep.getDueDate()
-                                + ". A late fee of ₹" + rep.getLatePenaltyAmount() + " has been applied. Total payable: ₹"
-                                + totalPayable + ". Pay now to prevent credit bureau score degradation.",
-                        loanRef,
-                        "/customer/dashboard",
-                        "Pay Now (₹" + totalPayable + ")",
-                        "{\"repaymentId\":" + rep.getId() + ",\"applicationReference\":\"" + loanRef + "\"}"
-                );
-                actionsTaken++;
-            }
-            // 2. UPCOMING DUE REMINDER CONDITION: Due within next 7 days
-            else if (rep.getStatus() == RepaymentStatus.UPCOMING &&
-                    !rep.getDueDate().isAfter(today.plusDays(7))) {
-                notificationService.notifyUserWithAction(
-                        recipient,
-                        "EMI_DUE",
-                        "📅 Monthly EMI Reminder (Due " + rep.getDueDate() + ")",
-                        "Monthly installment #" + rep.getInstallmentNumber() + " of ₹" + rep.getEmiAmount()
-                                + " for loan " + loanRef + " is due on " + rep.getDueDate()
-                                + ". Pay today to keep your account 100% compliant.",
-                        loanRef,
-                        "/customer/dashboard",
-                        "Pay EMI (₹" + rep.getEmiAmount() + ")",
-                        "{\"repaymentId\":" + rep.getId() + ",\"applicationReference\":\"" + loanRef + "\"}"
-                );
-                actionsTaken++;
-            }
-        }
-        return actionsTaken;
-    }
-
     public Customer resolveCustomerFromAuth(Authentication auth) {
         if (auth == null || auth.getName() == null) {
             throw new AccessDeniedException("Authentication required to access loan services");
         }
         String principal = auth.getName().trim();
 
-        // 1. Direct match by email
         if (principal.contains("@")) {
             Optional<Customer> byEmail = customerRepository.findByEmail(principal.toLowerCase());
             if (byEmail.isPresent()) {
@@ -418,7 +187,6 @@ public class CustomerLoanService {
             }
         }
 
-        // 2. Lookup AppUser by username OR email
         Optional<AppUser> userOpt = appUserRepository.findByUsername(principal)
                 .or(() -> appUserRepository.findByEmail(principal.toLowerCase()));
 
@@ -429,7 +197,6 @@ public class CustomerLoanService {
             }
         }
 
-        // 3. Match against any Customer by name or email
         List<Customer> allCustomers = customerRepository.findAll();
         for (Customer c : allCustomers) {
             if (isSamePerson(principal, c.getEmail()) || principal.equalsIgnoreCase(c.getFullName())) {
@@ -437,7 +204,6 @@ public class CustomerLoanService {
             }
         }
 
-        // 4. Auto-provision Customer profile for authenticated user
         if (userOpt.isPresent()) {
             Customer autoCustomer = new Customer();
             autoCustomer.setFullName(userOpt.get().getUsername());
@@ -447,7 +213,6 @@ public class CustomerLoanService {
             return customerRepository.save(autoCustomer);
         }
 
-        // 5. Fallback auto-provision for valid authenticated principal
         Customer autoCustomer = new Customer();
         autoCustomer.setFullName(principal.contains("@") ? principal.substring(0, principal.indexOf('@')) : principal);
         autoCustomer.setEmail(principal.contains("@") ? principal.toLowerCase() : principal.toLowerCase() + "@bankcore360.com");
@@ -491,11 +256,8 @@ public class CustomerLoanService {
         }
 
         int atIndex = c.indexOf('@');
-        if (atIndex > 0) {
-            String emailLocalPart = c.substring(0, atIndex);
-            if (p.equals(emailLocalPart)) {
-                return true;
-            }
+        if (atIndex > 0 && p.equals(c.substring(0, atIndex))) {
+            return true;
         }
 
         int pAtIndex = p.indexOf('@');
@@ -539,10 +301,6 @@ public class CustomerLoanService {
         res.setReviewedBy(app.getReviewedBy());
         res.setDecisionTimestamp(app.getDecisionTimestamp());
 
-        res.setDisbursedAt(app.getDisbursedAt());
-        res.setDisbursementReference(app.getDisbursementReference());
-        res.setDisbursedBy(app.getDisbursedBy());
-
         res.setRejectionReason(app.getRejectionReason());
         res.setRejectedBy(app.getRejectedBy());
         res.setRejectedAt(app.getRejectedAt());
@@ -571,23 +329,4 @@ public class CustomerLoanService {
                 downloadUrl
         );
     }
-
-    private LoanRepaymentResponse mapToRepaymentResponse(LoanRepayment rep) {
-        String appRef = rep.getLoanApplication() != null ? rep.getLoanApplication().getApplicationReference() : null;
-        return new LoanRepaymentResponse(
-                rep.getId(),
-                rep.getInstallmentNumber(),
-                rep.getDueDate(),
-                rep.getEmiAmount(),
-                rep.getPrincipalComponent(),
-                rep.getInterestComponent(),
-                rep.getOutstandingBalance(),
-                rep.getStatus(),
-                rep.getPaidAt(),
-                rep.getPaymentReference(),
-                rep.getLatePenaltyAmount(),
-                appRef
-        );
-    }
 }
-

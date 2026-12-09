@@ -4,7 +4,6 @@ import com.bankcore360.config.SecurityConfig;
 import com.bankcore360.dto.*;
 import com.bankcore360.entity.LoanStatus;
 import com.bankcore360.entity.LoanType;
-import com.bankcore360.entity.RepaymentStatus;
 import com.bankcore360.service.CustomerLoanService;
 import com.bankcore360.service.LoanEligibilityService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -19,7 +18,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -145,32 +143,6 @@ class LoanApplicationControllerTest {
     @DisplayName("GET /api/loans/my-applications returns 403 Forbidden for non-CUSTOMER")
     void shouldForbidCheckerFromAccessingMyApplications() throws Exception {
         mockMvc.perform(get("/api/loans/my-applications"))
-                .andExpect(status().isForbidden());
-    }
-
-    @Test
-    @WithMockUser(username = "dev_customer", roles = {"CUSTOMER"})
-    @DisplayName("POST /api/loans/{ref}/repayments/{id}/pay returns 200 OK")
-    void shouldPayEmiInstallmentSuccessfully() throws Exception {
-        LoanRepaymentResponse response = new LoanRepaymentResponse(
-                1L, 1, LocalDate.now(), new BigDecimal("8814.86"),
-                new BigDecimal("7814.86"), new BigDecimal("1000.00"),
-                BigDecimal.ZERO, RepaymentStatus.PAID, LocalDateTime.now(), "PAY-ABC12345"
-        );
-
-        when(customerLoanService.payEmiInstallment(eq("LN-2026-TEST01"), eq(1L), any())).thenReturn(response);
-
-        mockMvc.perform(post("/api/loans/LN-2026-TEST01/repayments/1/pay"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("PAID"))
-                .andExpect(jsonPath("$.paymentReference").value("PAY-ABC12345"));
-    }
-
-    @Test
-    @WithMockUser(username = "dev_customer", roles = {"CUSTOMER"})
-    @DisplayName("POST /api/loans/{ref}/disburse forbids CUSTOMER self-disbursement with 403")
-    void shouldForbidCustomerFromDisbursingOwnLoan() throws Exception {
-        mockMvc.perform(post("/api/loans/LN-2026-TEST01/disburse"))
                 .andExpect(status().isForbidden());
     }
 }

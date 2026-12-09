@@ -1,18 +1,15 @@
 package com.bankcore360.service;
 
-import com.bankcore360.dto.DisbursementResponse;
 import com.bankcore360.dto.LoanApplicationResponse;
 import com.bankcore360.dto.ManagerDecisionRequest;
 import com.bankcore360.entity.*;
 import com.bankcore360.exception.InvalidLoanStateException;
 import com.bankcore360.repository.AppUserRepository;
 import com.bankcore360.repository.LoanApplicationRepository;
-import com.bankcore360.repository.LoanRepaymentRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -21,7 +18,6 @@ import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.Authentication;
 
 import java.math.BigDecimal;
-import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,15 +32,11 @@ class ManagerLoanServiceTest {
     @Mock
     private LoanApplicationRepository loanApplicationRepository;
     @Mock
-    private LoanRepaymentRepository loanRepaymentRepository;
-    @Mock
     private LoanAuditService loanAuditService;
     @Mock
     private NotificationService notificationService;
     @Mock
     private AppUserRepository appUserRepository;
-    @Mock
-    private LoanEligibilityService loanEligibilityService;
 
     @InjectMocks
     private ManagerLoanService managerLoanService;
@@ -143,48 +135,6 @@ class ManagerLoanServiceTest {
         assertThat(response.getStatus()).isEqualTo(LoanStatus.REJECTED);
         assertThat(response.getRejectionReason()).contains("minimum risk appetite");
         verify(loanAuditService).logAction(eq("LN-2026-MGR01"), eq("dev_manager"), any(), eq("LOAN_REJECTED"), any(), eq("REJECTED"), any());
-    }
-
-    @Test
-    @DisplayName("Should disburse APPROVED loan and generate full reducing-balance EMI schedule")
-    void shouldDisburseLoanSuccessfully() {
-        application.setStatus(LoanStatus.APPROVED);
-        application.setApprovedAmount(new BigDecimal("120000.00"));
-        application.setInterestRate(new BigDecimal("12.00"));
-        application.setApprovedTenureMonths(12);
-
-        when(loanApplicationRepository.findById(20L)).thenReturn(Optional.of(application));
-        when(loanApplicationRepository.save(any(LoanApplication.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(loanEligibilityService.calculateEmi(any(), any(), eq(12))).thenReturn(new BigDecimal("10661.85"));
-
-        DisbursementResponse response = managerLoanService.disburseLoan(20L, managerAuth);
-
-        assertThat(response).isNotNull();
-        assertThat(response.getStatus()).isEqualTo("DISBURSED");
-        assertThat(response.getDisbursementReference()).startsWith("DSB-");
-        assertThat(response.getDisbursedAmount()).isEqualByComparingTo(new BigDecimal("120000.00"));
-
-        // Verify EMI repayment schedule generation: exactly 12 monthly installments
-        ArgumentCaptor<List<LoanRepayment>> captor = ArgumentCaptor.forClass(List.class);
-        verify(loanRepaymentRepository).saveAll(captor.capture());
-        List<LoanRepayment> generatedRepayments = captor.getValue();
-        assertThat(generatedRepayments).hasSize(12);
-        assertThat(generatedRepayments.get(0).getInstallmentNumber()).isEqualTo(1);
-        assertThat(generatedRepayments.get(11).getInstallmentNumber()).isEqualTo(12);
-        assertThat(generatedRepayments.get(11).getOutstandingBalance()).isEqualByComparingTo(BigDecimal.ZERO);
-
-        verify(loanAuditService).logAction(eq("LN-2026-MGR01"), eq("dev_manager"), any(), eq("LOAN_DISBURSED"), eq("APPROVED"), eq("DISBURSED"), any());
-    }
-
-    @Test
-    @DisplayName("Should reject disbursement if application is not in APPROVED status")
-    void shouldRejectDisbursementIfNotApproved() {
-        application.setStatus(LoanStatus.PENDING_MANAGER_APPROVAL);
-        when(loanApplicationRepository.findById(20L)).thenReturn(Optional.of(application));
-
-        assertThatThrownBy(() -> managerLoanService.disburseLoan(20L, managerAuth))
-                .isInstanceOf(InvalidLoanStateException.class)
-                .hasMessageContaining("Only APPROVED loans can be disbursed");
     }
 
     @Test

@@ -1,59 +1,40 @@
 package com.bankcore360.service;
 
-import com.bankcore360.dto.DisbursementResponse;
 import com.bankcore360.dto.LoanApplicationResponse;
 import com.bankcore360.dto.ManagerDecisionRequest;
-import com.bankcore360.entity.*;
+import com.bankcore360.entity.AppUser;
+import com.bankcore360.entity.Customer;
+import com.bankcore360.entity.LoanApplication;
+import com.bankcore360.entity.LoanStatus;
 import com.bankcore360.exception.InvalidLoanStateException;
 import com.bankcore360.exception.LoanApplicationNotFoundException;
 import com.bankcore360.repository.AppUserRepository;
 import com.bankcore360.repository.LoanApplicationRepository;
-import com.bankcore360.repository.LoanRepaymentRepository;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
-import java.math.MathContext;
-import java.math.RoundingMode;
-import java.security.SecureRandom;
-import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.Year;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
 @Service
 public class ManagerLoanService {
 
-    private static final MathContext MC = new MathContext(12, RoundingMode.HALF_UP);
-    private static final String ALPHANUMERIC = "0123456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-
     private final LoanApplicationRepository loanApplicationRepository;
-    private final LoanRepaymentRepository loanRepaymentRepository;
     private final LoanAuditService loanAuditService;
     private final NotificationService notificationService;
     private final AppUserRepository appUserRepository;
-    private final LoanEligibilityService loanEligibilityService;
-    private final SecureRandom secureRandom = new SecureRandom();
 
-    @Autowired
     public ManagerLoanService(LoanApplicationRepository loanApplicationRepository,
-                              LoanRepaymentRepository loanRepaymentRepository,
                               LoanAuditService loanAuditService,
                               NotificationService notificationService,
-                              AppUserRepository appUserRepository,
-                              LoanEligibilityService loanEligibilityService) {
+                              AppUserRepository appUserRepository) {
         this.loanApplicationRepository = loanApplicationRepository;
-        this.loanRepaymentRepository = loanRepaymentRepository;
         this.loanAuditService = loanAuditService;
         this.notificationService = notificationService;
         this.appUserRepository = appUserRepository;
-        this.loanEligibilityService = loanEligibilityService;
     }
 
     @Transactional(readOnly = true)
@@ -78,7 +59,6 @@ public class ManagerLoanService {
                 .orElseThrow(() -> new LoanApplicationNotFoundException("Loan application with ID " + applicationId + " not found"));
 
         validateNotSelfReview(auth, app.getCustomer());
-
         return mapToResponse(app);
     }
 
@@ -108,7 +88,7 @@ public class ManagerLoanService {
         app.setApprovedAmount(request.getApprovedAmount());
         app.setInterestRate(request.getInterestRate());
         app.setApprovedTenureMonths(request.getApprovedTenureMonths());
-        app.setManagerRemarks(request.getManagerRemarks() != null ? request.getManagerRemarks().trim() : "Approved by Manager");
+        app.setManagerRemarks(request.getManagerRemarks() != null ? request.getManagerRemarks().trim() : "Verified & Approved by Manager");
 
         String managerName = auth != null ? auth.getName() : "MANAGER";
         app.setReviewedBy(managerName);
@@ -123,24 +103,19 @@ public class ManagerLoanService {
                 "LOAN_APPROVED",
                 prevStatus.name(),
                 LoanStatus.APPROVED.name(),
-                "Approved amount: ₹" + app.getApprovedAmount() + ", Rate: " + app.getInterestRate()
-                        + "%, Tenure: " + app.getApprovedTenureMonths() + "m. Remarks: " + app.getManagerRemarks()
+                "Verified & approved ₹" + app.getApprovedAmount() + " at " + app.getInterestRate()
+                        + "% for " + app.getApprovedTenureMonths() + "m. Remarks: " + app.getManagerRemarks()
         );
 
         notificationService.notifyUser(
                 app.getCustomer().getEmail(),
                 "LOAN_APPROVED",
-                "You Got Accepted! Loan Approved",
-                "Congratulations! You got accepted! Your loan application " + app.getApplicationReference()
-                        + " has been APPROVED for ₹" + app.getApprovedAmount() + " at "
-                        + app.getInterestRate() + "% p.a. for " + app.getApprovedTenureMonths() + " months.",
+                "Loan Verified & Approved!",
+                "Congratulations! Your loan is verified and approved! Application " + app.getApplicationReference()
+                        + " for ₹" + app.getApprovedAmount() + " at "
+                        + app.getInterestRate() + "% p.a. (" + app.getApprovedTenureMonths() + " months) has been ACCEPTED.",
                 app.getApplicationReference()
         );
-
-        if (Boolean.TRUE.equals(request.getAutoDisburse())) {
-            disburseLoan(savedApp.getId(), auth);
-            savedApp = loanApplicationRepository.findById(savedApp.getId()).orElse(savedApp);
-        }
 
         return mapToResponse(savedApp);
     }
@@ -152,7 +127,7 @@ public class ManagerLoanService {
 
         validateNotSelfReview(auth, app.getCustomer());
 
-        if (app.getStatus() == LoanStatus.DISBURSED || app.getStatus() == LoanStatus.REJECTED) {
+        if (app.getStatus() == LoanStatus.APPROVED || app.getStatus() == LoanStatus.REJECTED) {
             throw new InvalidLoanStateException("Cannot reject a loan application in status: " + app.getStatus());
         }
 
@@ -191,129 +166,6 @@ public class ManagerLoanService {
         return mapToResponse(savedApp);
     }
 
-    @Transactional(rollbackFor = Exception.class)
-    public DisbursementResponse disburseLoan(Long applicationId, Authentication auth) {
-        LoanApplication app = loanApplicationRepository.findById(applicationId)
-                .orElseThrow(() -> new LoanApplicationNotFoundException("Loan application with ID " + applicationId + " not found"));
-
-        validateNotSelfReview(auth, app.getCustomer());
-
-        if (app.getStatus() == LoanStatus.DISBURSED) {
-            String creditedAccount = "3601" + String.format("%08d", app.getCustomer().getId());
-            return new DisbursementResponse(
-                    app.getApplicationReference(),
-                    app.getDisbursementReference() != null ? app.getDisbursementReference() : generateDisbursementReference(),
-                    app.getApprovedAmount() != null ? app.getApprovedAmount() : app.getRequestedAmount(),
-                    app.getDisbursedAt() != null ? app.getDisbursedAt() : LocalDateTime.now(),
-                    app.getDisbursedBy() != null ? app.getDisbursedBy() : "MANAGER",
-                    creditedAccount,
-                    app.getStatus().name()
-            );
-        }
-
-        if (app.getStatus() != LoanStatus.APPROVED) {
-            throw new InvalidLoanStateException("Application is in status " + app.getStatus()
-                    + ". Only APPROVED loans can be disbursed.");
-        }
-
-        String disburseRef = generateDisbursementReference();
-        String operator = auth != null ? auth.getName() : "MANAGER";
-
-        LoanStatus prevStatus = app.getStatus();
-        app.setStatus(LoanStatus.DISBURSED);
-        app.setDisbursedAt(LocalDateTime.now());
-        app.setDisbursementReference(disburseRef);
-        app.setDisbursedBy(operator);
-
-        LoanApplication savedApp = loanApplicationRepository.save(app);
-
-        String finalTxnRef = disburseRef;
-        String creditedAccount = "3601" + String.format("%08d", app.getCustomer().getId());
-
-        // Generate EMI Repayment Schedule automatically
-        generateRepaymentSchedule(savedApp);
-
-        loanAuditService.logAction(
-                app.getApplicationReference(),
-                operator,
-                "ROLE_MANAGER",
-                "LOAN_DISBURSED",
-                prevStatus.name(),
-                LoanStatus.DISBURSED.name(),
-                "Disbursed loan amount ₹" + app.getApprovedAmount() + " for A/C " + creditedAccount + ". Ref: " + finalTxnRef
-        );
-
-        notificationService.notifyUser(
-                app.getCustomer().getEmail(),
-                "LOAN_DISBURSED",
-                "Loan Disbursed Successfully",
-                "Your approved loan of ₹" + app.getApprovedAmount()
-                        + " (Ref: " + app.getApplicationReference() + ") has been disbursed! Ref: "
-                        + finalTxnRef + ". Your monthly EMI schedule is now ready.",
-                app.getApplicationReference()
-        );
-
-        return new DisbursementResponse(
-                app.getApplicationReference(),
-                finalTxnRef,
-                app.getApprovedAmount(),
-                app.getDisbursedAt(),
-                operator,
-                creditedAccount,
-                "DISBURSED"
-        );
-    }
-
-    private List<LoanRepayment> generateRepaymentSchedule(LoanApplication app) {
-        BigDecimal principal = app.getApprovedAmount();
-        BigDecimal annualRate = app.getInterestRate();
-        int tenureMonths = app.getApprovedTenureMonths();
-
-        BigDecimal monthlyEmi = loanEligibilityService.calculateEmi(principal, annualRate, tenureMonths);
-        BigDecimal monthlyRate = annualRate.divide(new BigDecimal("1200"), MC);
-
-        BigDecimal remainingBalance = principal;
-        LocalDate startDate = LocalDate.now();
-
-        List<LoanRepayment> repayments = new ArrayList<>();
-
-        for (int i = 1; i <= tenureMonths; i++) {
-            LocalDate dueDate = startDate.plusMonths(i);
-
-            BigDecimal interestComponent = remainingBalance.multiply(monthlyRate, MC).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal principalComponent = monthlyEmi.subtract(interestComponent).setScale(2, RoundingMode.HALF_UP);
-
-            if (i == tenureMonths || principalComponent.compareTo(remainingBalance) > 0) {
-                principalComponent = remainingBalance;
-                remainingBalance = BigDecimal.ZERO;
-            } else {
-                remainingBalance = remainingBalance.subtract(principalComponent).setScale(2, RoundingMode.HALF_UP);
-            }
-
-            LoanRepayment repayment = new LoanRepayment(
-                    app,
-                    i,
-                    dueDate,
-                    monthlyEmi,
-                    principalComponent,
-                    interestComponent,
-                    remainingBalance
-            );
-            repayments.add(repayment);
-        }
-
-        return loanRepaymentRepository.saveAll(repayments);
-    }
-
-    private String generateDisbursementReference() {
-        int year = Year.now().getValue();
-        StringBuilder sb = new StringBuilder("DSB-").append(year).append("-");
-        for (int i = 0; i < 6; i++) {
-            sb.append(ALPHANUMERIC.charAt(secureRandom.nextInt(ALPHANUMERIC.length())));
-        }
-        return sb.toString();
-    }
-
     private void validateNotSelfReview(Authentication auth, Customer customer) {
         if (auth != null && isSamePerson(auth.getName(), customer.getEmail())) {
             throw new AccessDeniedException("Reviewers are not permitted to inspect or decide their own loan applications");
@@ -332,11 +184,8 @@ public class ManagerLoanService {
         }
 
         int atIndex = c.indexOf('@');
-        if (atIndex > 0) {
-            String emailLocalPart = c.substring(0, atIndex);
-            if (p.equals(emailLocalPart)) {
-                return true;
-            }
+        if (atIndex > 0 && p.equals(c.substring(0, atIndex))) {
+            return true;
         }
 
         int pAtIndex = p.indexOf('@');
@@ -380,10 +229,6 @@ public class ManagerLoanService {
         res.setReviewedBy(app.getReviewedBy());
         res.setDecisionTimestamp(app.getDecisionTimestamp());
 
-        res.setDisbursedAt(app.getDisbursedAt());
-        res.setDisbursementReference(app.getDisbursementReference());
-        res.setDisbursedBy(app.getDisbursedBy());
-
         res.setRejectionReason(app.getRejectionReason());
         res.setRejectedBy(app.getRejectedBy());
         res.setRejectedAt(app.getRejectedAt());
@@ -391,4 +236,3 @@ public class ManagerLoanService {
         return res;
     }
 }
-

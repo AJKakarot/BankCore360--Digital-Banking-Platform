@@ -1,6 +1,5 @@
 package com.bankcore360.controller;
 
-import com.bankcore360.dto.DisbursementResponse;
 import com.bankcore360.dto.LoanApplicationResponse;
 import com.bankcore360.dto.ManagerDecisionRequest;
 import com.bankcore360.service.ManagerLoanService;
@@ -16,7 +15,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/manager")
-@Tag(name = "Manager Workflow", description = "Endpoints for loan application final decision (approval/rejection) and simulated disbursement")
+@Tag(name = "Manager Workflow", description = "Endpoints for final Manager verification and loan approval/rejection")
 @PreAuthorize("hasAnyRole('MANAGER', 'ADMIN')")
 public class ManagerLoanController {
 
@@ -27,51 +26,37 @@ public class ManagerLoanController {
     }
 
     @GetMapping("/loans/pending")
-    @Operation(summary = "Get applications pending manager approval", description = "Returns all applications in PENDING_MANAGER_APPROVAL status")
+    @Operation(summary = "Get applications pending manager decision")
     public ResponseEntity<List<LoanApplicationResponse>> getPendingApplications() {
-        List<LoanApplicationResponse> applications = managerLoanService.getPendingApplications();
-        return ResponseEntity.ok(applications);
+        return ResponseEntity.ok(managerLoanService.getPendingApplications());
     }
 
     @GetMapping("/loans/approved")
-    @Operation(summary = "Get approved applications ready for disbursement", description = "Returns all applications in APPROVED status")
+    @Operation(summary = "Get approved applications")
     public ResponseEntity<List<LoanApplicationResponse>> getApprovedApplications() {
-        List<LoanApplicationResponse> applications = managerLoanService.getApprovedApplications();
-        return ResponseEntity.ok(applications);
+        return ResponseEntity.ok(managerLoanService.getApprovedApplications());
     }
 
     @GetMapping("/loans/{applicationId}")
-    @Operation(summary = "Get loan application details for manager review", description = "Returns full application data, customer details, and checker remarks")
+    @Operation(summary = "Get loan application details for manager review")
     public ResponseEntity<LoanApplicationResponse> getApplicationById(@PathVariable Long applicationId,
                                                                       Authentication authentication) {
-        LoanApplicationResponse response = managerLoanService.getApplicationById(applicationId, authentication);
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(managerLoanService.getApplicationById(applicationId, authentication));
     }
 
     @PatchMapping("/loans/{applicationId}/approve")
-    @Operation(summary = "Approve a loan application", description = "Sets approved amount, interest rate, tenure, and remarks. Sets status to APPROVED")
+    @Operation(summary = "Verify and approve a loan application")
     public ResponseEntity<LoanApplicationResponse> approveApplication(@PathVariable Long applicationId,
                                                                       @Valid @RequestBody ManagerDecisionRequest request,
                                                                       Authentication authentication) {
-        LoanApplicationResponse response = managerLoanService.approveApplication(applicationId, request, authentication);
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(managerLoanService.approveApplication(applicationId, request, authentication));
     }
 
     @PatchMapping("/loans/{applicationId}/reject")
-    @Operation(summary = "Reject a loan application", description = "Rejects the application. Rejection reason is required")
+    @Operation(summary = "Reject a loan application")
     public ResponseEntity<LoanApplicationResponse> rejectApplication(@PathVariable Long applicationId,
                                                                       @Valid @RequestBody ManagerDecisionRequest request,
                                                                       Authentication authentication) {
-        LoanApplicationResponse response = managerLoanService.rejectApplication(applicationId, request, authentication);
-        return ResponseEntity.ok(response);
-    }
-
-    @PostMapping("/loans/{applicationId}/disburse")
-    @Operation(summary = "Disburse an approved loan", description = "Simulates loan fund credit and generates monthly reducing-balance EMI schedule")
-    public ResponseEntity<DisbursementResponse> disburseLoan(@PathVariable Long applicationId,
-                                                             Authentication authentication) {
-        DisbursementResponse response = managerLoanService.disburseLoan(applicationId, authentication);
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(managerLoanService.rejectApplication(applicationId, request, authentication));
     }
 }
-

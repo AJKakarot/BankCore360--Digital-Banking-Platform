@@ -1,7 +1,6 @@
 package com.bankcore360.controller;
 
 import com.bankcore360.config.SecurityConfig;
-import com.bankcore360.dto.DisbursementResponse;
 import com.bankcore360.dto.LoanApplicationResponse;
 import com.bankcore360.dto.ManagerDecisionRequest;
 import com.bankcore360.entity.LoanStatus;
@@ -18,7 +17,6 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.math.BigDecimal;
-import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -26,7 +24,6 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -92,24 +89,6 @@ class ManagerLoanControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("APPROVED"))
                 .andExpect(jsonPath("$.approvedAmount").value(150000.00));
-    }
-
-    @Test
-    @WithMockUser(username = "dev_manager", roles = {"MANAGER"})
-    @DisplayName("POST /api/manager/loans/{id}/disburse executes disbursement")
-    void shouldDisburseLoanSuccessfully() throws Exception {
-        DisbursementResponse res = new DisbursementResponse(
-                "LN-2026-MGR01", "DSB-2026-ABC123",
-                new BigDecimal("150000.00"), LocalDateTime.now(),
-                "dev_manager", "360100000010", "DISBURSED"
-        );
-
-        when(managerLoanService.disburseLoan(eq(1L), any())).thenReturn(res);
-
-        mockMvc.perform(post("/api/manager/loans/1/disburse"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("DISBURSED"))
-                .andExpect(jsonPath("$.disbursementReference").value("DSB-2026-ABC123"));
     }
 }
 

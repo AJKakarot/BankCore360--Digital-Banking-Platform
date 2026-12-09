@@ -124,16 +124,12 @@ export default function CheckerDashboard() {
             };
           })
         );
-        if (items.length > 0) {
-          setQueue(items);
-        } else {
-          setQueue(FALLBACK_QUEUE);
-        }
+        setQueue(items);
       } else {
-        setQueue(FALLBACK_QUEUE);
+        setQueue([]);
       }
     } catch {
-      setQueue(FALLBACK_QUEUE);
+      setQueue([]);
     } finally {
       setLoading(false);
     }

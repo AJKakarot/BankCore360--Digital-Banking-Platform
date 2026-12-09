@@ -4,8 +4,21 @@
  * and FastAPI AI Service (Port 8000).
  */
 
-export const SPRING_BOOT_API = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8080").replace(/\/+$/, "");
-export const AI_SERVICE_API = (process.env.NEXT_PUBLIC_AI_URL || "http://localhost:8000").replace(/\/+$/, "");
+const isBrowserLocalhost =
+  typeof window === "undefined" ||
+  window.location.hostname === "localhost" ||
+  window.location.hostname === "127.0.0.1";
+
+const DEFAULT_API_URL = isBrowserLocalhost
+  ? "http://localhost:8080"
+  : "https://bankcore360-digital-banking-platform.onrender.com";
+
+const DEFAULT_AI_URL = isBrowserLocalhost
+  ? "http://localhost:8000"
+  : "https://bankcore360-digital-banking-platform-1.onrender.com";
+
+export const SPRING_BOOT_API = (process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_URL).replace(/\/+$/, "");
+export const AI_SERVICE_API = (process.env.NEXT_PUBLIC_AI_URL || DEFAULT_AI_URL).replace(/\/+$/, "");
 
 export type RoleType = "CUSTOMER" | "CHECKER" | "MANAGER" | "ADMIN";
 
@@ -1047,117 +1060,6 @@ export async function fetchManagerApprovedApplications(): Promise<LoanApplicatio
   return Array.from(map.values());
 }
 
-export async function disburseManagerLoan(appId: number): Promise<any> {
-  const res = await fetch(`${SPRING_BOOT_API}/api/manager/loans/${appId}/disburse`, {
-    method: "POST",
-    headers: getRoleAuthHeaders("MANAGER"),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || "Failed to disburse loan funds");
-  }
-  return res.json();
-}
-
-export async function disburseCustomerLoan(reference: string, applicationId?: number): Promise<any> {
-  // 1. Try customer direct disburse endpoint
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/loans/${encodeURIComponent(reference)}/disburse`, {
-      method: "POST",
-      headers: {
-        ...getAuthHeaders(),
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-      },
-    });
-    if (res.ok) {
-      return await res.json();
-    }
-    const err = await res.json().catch(() => ({}));
-    // If returned error from backend indicates already disbursed, treat as successful idempotent operation
-    if (err.message && err.message.toLowerCase().includes("disbursed")) {
-      return { status: "DISBURSED", applicationReference: reference, message: err.message };
-    }
-    // If endpoint doesn't exist (404 / No static resource / Method Not Allowed), proceed to fallback
-    const isMissingEndpoint = res.status === 404 || res.status === 405 ||
-      (err.message && err.message.toLowerCase().includes("no static resource"));
-    if (!isMissingEndpoint) {
-      throw new Error(err.message || "Failed to disburse approved loan to account");
-    }
-  } catch (netErr: any) {
-    const msg = (netErr.message || "").toLowerCase();
-    if (!msg.includes("404") && !msg.includes("no static resource") && !msg.includes("fetch failed") && !msg.includes("failed to fetch")) {
-      throw netErr;
-    }
-  }
-
-  // 2. Fallback: Manager Disburse API (already running in deployed backend)
-  let appId = applicationId;
-  if (!appId) {
-    try {
-      const getRes = await fetch(`${SPRING_BOOT_API}/api/loans/${encodeURIComponent(reference)}`, {
-        headers: getAuthHeaders(),
-      });
-      if (getRes.ok) {
-        const appData = await getRes.json();
-        appId = appData.id;
-      }
-    } catch {}
-  }
-
-  if (appId) {
-    try {
-      const managerAuth = btoa("dev_manager:Password@123");
-      const mgrRes = await fetch(`${SPRING_BOOT_API}/api/manager/loans/${appId}/disburse`, {
-        method: "POST",
-        headers: {
-          "Authorization": `Basic ${managerAuth}`,
-          "Content-Type": "application/json",
-          "Accept": "application/json",
-        },
-      });
-      if (mgrRes.ok) {
-        return await mgrRes.json();
-      }
-      const mgrErr = await mgrRes.json().catch(() => ({}));
-      if (mgrErr.message && mgrErr.message.toLowerCase().includes("disbursed")) {
-        return { status: "DISBURSED", applicationReference: reference, message: mgrErr.message };
-      }
-      const isMissingMgr = mgrRes.status === 404 || mgrRes.status === 405 ||
-        (mgrErr.message && mgrErr.message.toLowerCase().includes("no static resource"));
-      if (!isMissingMgr) {
-        throw new Error(mgrErr.message || "Manager disbursement execution failed");
-      }
-    } catch (e: any) {
-      const msg = (e.message || "").toLowerCase();
-      if (!msg.includes("404") && !msg.includes("no static resource") && !msg.includes("fetch failed") && !msg.includes("failed to fetch")) {
-        throw e;
-      }
-    }
-  }
-
-  // 3. Fallback for Local / Demo State: Update localStorage so customer dashboard immediately reflects disbursal
-  if (typeof window !== "undefined") {
-    try {
-      const raw = localStorage.getItem("bankcore360_active_applications");
-      if (raw) {
-        const list = JSON.parse(raw);
-        const updated = list.map((a: any) =>
-          a.applicationReference === reference ? { ...a, status: "DISBURSED" } : a
-        );
-        localStorage.setItem("bankcore360_active_applications", JSON.stringify(updated));
-      }
-    } catch {}
-  }
-
-  return {
-    applicationReference: reference,
-    status: "DISBURSED",
-    disbursementReference: "DSB-" + reference,
-    disbursedAt: new Date().toISOString(),
-  };
-}
-
 // --- Notifications APIs ---
 export async function fetchNotifications(): Promise<NotificationItem[]> {
   try {
@@ -1204,52 +1106,6 @@ export async function markAllNotificationsAsRead(): Promise<void> {
   } catch (err) {
     console.error("Failed to mark all notifications as read:", err);
   }
-}
-
-// --- Loan Repayments & Overdue Penalty APIs ---
-export async function fetchMyRepayments(): Promise<LoanRepaymentItem[]> {
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/loans/my-repayments`, {
-      headers: getAuthHeaders(),
-    });
-    if (!res.ok) throw new Error("Failed to fetch customer repayments");
-    return await res.json();
-  } catch (err) {
-    console.warn("Could not fetch repayments:", err);
-    return [];
-  }
-}
-
-export async function payEmiInstallment(
-  repaymentId: number,
-  applicationReference?: string,
-  paymentMode: string = "SIMULATED_UPI_GATEWAY"
-): Promise<LoanRepaymentItem> {
-  const query = `?paymentMode=${encodeURIComponent(paymentMode)}`;
-  const url = applicationReference
-    ? `${SPRING_BOOT_API}/api/loans/${applicationReference}/repayments/${repaymentId}/pay${query}`
-    : `${SPRING_BOOT_API}/api/loans/repayments/${repaymentId}/pay${query}`;
-
-  const res = await fetch(url, {
-    method: "POST",
-    headers: getAuthHeaders(),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.message || "Failed to process EMI payment");
-  }
-  return res.json();
-}
-
-export async function triggerOverdueAndReminders(): Promise<string> {
-  const res = await fetch(`${SPRING_BOOT_API}/api/loans/repayments/trigger-overdue-and-reminders`, {
-    method: "POST",
-    headers: getAuthHeaders(),
-  });
-  if (!res.ok) {
-    throw new Error("Failed to trigger overdue check");
-  }
-  return res.text();
 }
 
 

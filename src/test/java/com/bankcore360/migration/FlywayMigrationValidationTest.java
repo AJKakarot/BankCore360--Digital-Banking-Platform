@@ -24,7 +24,6 @@ class FlywayMigrationValidationTest {
             assertThat(sql).contains("CREATE TABLE IF NOT EXISTS kyc_documents");
             assertThat(sql).contains("CREATE TABLE IF NOT EXISTS loan_applications");
             assertThat(sql).contains("CREATE TABLE IF NOT EXISTS loan_documents");
-            assertThat(sql).contains("CREATE TABLE IF NOT EXISTS loan_repayments");
             assertThat(sql).contains("CREATE TABLE IF NOT EXISTS loan_audit_logs");
             assertThat(sql).contains("CREATE TABLE IF NOT EXISTS notifications");
         }

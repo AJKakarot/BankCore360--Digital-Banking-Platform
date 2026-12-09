@@ -3,7 +3,6 @@ package com.bankcore360.service;
 import com.bankcore360.dto.LoanApplicationRequest;
 import com.bankcore360.dto.LoanApplicationResponse;
 import com.bankcore360.dto.LoanDocumentResponse;
-import com.bankcore360.dto.LoanRepaymentResponse;
 import com.bankcore360.entity.*;
 import com.bankcore360.exception.InvalidLoanStateException;
 import com.bankcore360.exception.LoanApplicationNotFoundException;
@@ -39,8 +38,6 @@ class CustomerLoanServiceTest {
     private LoanApplicationRepository loanApplicationRepository;
     @Mock
     private LoanDocumentRepository loanDocumentRepository;
-    @Mock
-    private LoanRepaymentRepository loanRepaymentRepository;
     @Mock
     private CustomerRepository customerRepository;
     @Mock
@@ -196,78 +193,6 @@ class CustomerLoanServiceTest {
         assertThatThrownBy(() -> customerLoanService.uploadDocument("LN-2026-TEST01", LoanDocumentType.PAN, file, customerAuth))
                 .isInstanceOf(InvalidLoanStateException.class)
                 .hasMessageContaining("Cannot upload documents to a loan application in status: REJECTED");
-    }
-
-    @Test
-    @DisplayName("Should successfully record simulated EMI repayment")
-    void shouldPayEmiSuccessfully() {
-        LoanApplication app = new LoanApplication("LN-2026-TEST01", customer, LoanType.PERSONAL, new BigDecimal("100000.00"), 12, "Test");
-        app.setId(101L);
-        app.setStatus(LoanStatus.DISBURSED);
-        when(loanApplicationRepository.findByApplicationReference("LN-2026-TEST01")).thenReturn(Optional.of(app));
-
-        LoanRepayment installment = new LoanRepayment(app, 1, LocalDate.now().plusMonths(1), new BigDecimal("8884.88"), new BigDecimal("7884.88"), new BigDecimal("1000.00"), new BigDecimal("92115.12"));
-        installment.setId(901L);
-        when(loanRepaymentRepository.findById(901L)).thenReturn(Optional.of(installment));
-        when(loanRepaymentRepository.save(any(LoanRepayment.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        LoanRepaymentResponse response = customerLoanService.payEmiInstallment("LN-2026-TEST01", 901L, customerAuth);
-
-        assertThat(response.getStatus()).isEqualTo(RepaymentStatus.PAID);
-        assertThat(response.getPaymentReference()).startsWith("PAY-");
-        assertThat(response.getPaidAt()).isNotNull();
-        verify(loanAuditService).logAction(eq("LN-2026-TEST01"), eq("john.doe"), any(), eq("EMI_INSTALLMENT_PAID"), any(), eq("PAID"), any());
-    }
-
-    @Test
-    @DisplayName("Should reject paying already PAID installment")
-    void shouldRejectPayingAlreadyPaidInstallment() {
-        LoanApplication app = new LoanApplication("LN-2026-TEST01", customer, LoanType.PERSONAL, new BigDecimal("100000.00"), 12, "Test");
-        app.setId(101L);
-        app.setStatus(LoanStatus.DISBURSED);
-        when(loanApplicationRepository.findByApplicationReference("LN-2026-TEST01")).thenReturn(Optional.of(app));
-
-        LoanRepayment installment = new LoanRepayment(app, 1, LocalDate.now(), new BigDecimal("8884.88"), new BigDecimal("7884.88"), new BigDecimal("1000.00"), BigDecimal.ZERO);
-        installment.setId(901L);
-        installment.setStatus(RepaymentStatus.PAID);
-        when(loanRepaymentRepository.findById(901L)).thenReturn(Optional.of(installment));
-
-        assertThatThrownBy(() -> customerLoanService.payEmiInstallment("LN-2026-TEST01", 901L, customerAuth))
-                .isInstanceOf(InvalidLoanStateException.class)
-                .hasMessageContaining("Installment #1 is already paid");
-    }
-
-    @Test
-    @DisplayName("Should trigger overdue penalty and send notification for past due installments")
-    void shouldTriggerOverdueAndApplyLatePenaltyAndNotification() {
-        LoanApplication app = new LoanApplication("LN-2026-TEST01", customer, LoanType.PERSONAL, new BigDecimal("100000.00"), 12, "Test");
-        app.setId(101L);
-        app.setStatus(LoanStatus.DISBURSED);
-
-        LoanRepayment overdueInstallment = new LoanRepayment(app, 1, LocalDate.now().minusDays(5),
-                new BigDecimal("8884.88"), new BigDecimal("7884.88"), new BigDecimal("1000.00"), new BigDecimal("92115.12"));
-        overdueInstallment.setId(902L);
-        overdueInstallment.setStatus(RepaymentStatus.UPCOMING);
-
-        when(loanRepaymentRepository.findByStatusNot(RepaymentStatus.PAID))
-                .thenReturn(List.of(overdueInstallment));
-        when(loanRepaymentRepository.save(any(LoanRepayment.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        int actions = customerLoanService.triggerMonthlyOverdueAndReminders();
-
-        assertThat(actions).isEqualTo(1);
-        assertThat(overdueInstallment.getStatus()).isEqualTo(RepaymentStatus.OVERDUE);
-        assertThat(overdueInstallment.getLatePenaltyAmount()).isGreaterThanOrEqualTo(new BigDecimal("500.00"));
-        verify(notificationService).notifyUserWithAction(
-                eq(customer.getEmail()),
-                eq("EMI_OVERDUE"),
-                contains("Overdue Warning"),
-                any(),
-                eq("LN-2026-TEST01"),
-                eq("/customer/dashboard"),
-                contains("Pay Now"),
-                any()
-        );
     }
 }
 
