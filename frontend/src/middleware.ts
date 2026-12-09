@@ -4,14 +4,23 @@ import type { NextRequest } from "next/server";
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
-  // Protected route prefixes (AI Assistant also requires sign-in!)
-  const isAiRoute = pathname === "/ai-assistant" || pathname.startsWith("/ai-assistant") || pathname.startsWith("/customer/ai-assistant");
+  // Allow public access to AI Assistant and Loan Products/Calculator
+  if (
+    pathname === "/ai-assistant" ||
+    pathname.startsWith("/ai-assistant") ||
+    pathname === "/customer/ai-assistant" ||
+    pathname.startsWith("/customer/ai-assistant")
+  ) {
+    return NextResponse.next();
+  }
+
+  // Protected route prefixes
   const isCustomerRoute = pathname.startsWith("/customer");
   const isCheckerRoute = pathname.startsWith("/checker");
   const isManagerRoute = pathname.startsWith("/manager");
   const isAdminRoute = pathname.startsWith("/admin");
 
-  if (!isAiRoute && !isCustomerRoute && !isCheckerRoute && !isManagerRoute && !isAdminRoute) {
+  if (!isCustomerRoute && !isCheckerRoute && !isManagerRoute && !isAdminRoute) {
     return NextResponse.next();
   }
 
@@ -30,11 +39,6 @@ export function middleware(request: NextRequest) {
     }
 
     const role = user.role;
-
-    // Signed-in users of any role may access AI Assistant
-    if (isAiRoute) {
-      return NextResponse.next();
-    }
 
     // Strict Role-Based Route Access Control
     if (isCustomerRoute && role !== "CUSTOMER" && role !== "ADMIN") {
