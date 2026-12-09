@@ -1,27 +1,24 @@
-# BankCore360 — Enterprise Digital Banking & Multi-Agent AI Platform
+# BankCore360 — Digital Loan Management & AI Policy RAG Platform
 
-**BankCore360** is a production-oriented **Digital Banking Core, Real-Time Fraud Engine, and Multi-Agent AI Banking Assistant** engineered with **Java 21**, **Spring Boot 3.4.3**, **PostgreSQL 16 (Flyway + pgvector)**, **Redis 7**, **Apache Kafka (KRaft)**, **Python FastAPI + LangGraph + LangSmith**, and **Next.js 16 (React 19)**.
+**BankCore360** is a clean, cloud-ready **Digital Loan Approval Platform & AI Policy Assistant** built with **Java 21**, **Spring Boot 3.4.3**, **PostgreSQL 16 (Flyway + pgvector)**, **Python FastAPI + LangGraph**, and **Next.js 16 (React 19)**.
 
----
-
-## Problem Statement
-
-Modern digital banking backends must solve three critical distributed systems challenges simultaneously:
-1. **Zero-Drift Financial Integrity:** Prevent race conditions, deadlocks, partial writes, and silent ledger mutations during concurrent fund transfers.
-2. **Real-Time Risk & Event Reliability:** Intercept high-velocity fraudulent transfers before settlement and guarantee reliable Kafka event delivery without dual-write data loss.
-3. **Grounded, Customer-Isolated AI Assistance:** Answer customer queries about policies, transactions, spending insights, fraud alerts, and loan EMIs without hallucinating rules or leaking another user's financial data.
+It focuses on two core workflows without unnecessary infrastructure bloat:
+1. **Loan Origination & Approval (`Customer → Checker → Manager`)** with document uploads and real-time customer notifications.
+2. **VectorDB-Style AI Policy Chatbot** where **Admins** add or upload banking policies and **Users/Customers** ask questions to get grounded answers with clickable context source chips.
 
 ---
 
 ## Key Features
 
-- **Double-Entry Accounting Ledger:** Strict `Sum(Debit) == Sum(Credit)` validation, `BigDecimal(19,4)` precision, ascending-ID `PESSIMISTIC_WRITE` locking (zero deadlocks), idempotency keys, compensating reversals, and PostgreSQL `BEFORE UPDATE OR DELETE` immutability triggers.
-- **Enterprise Auth & Session Security:** RS256 asymmetric JWT access tokens, family-based Refresh Token Rotation with theft detection, OTP/MFA with recovery codes, Redis rate limiting, RBAC (`CUSTOMER`, `CHECKER`, `MANAGER`, `ADMIN`), and account ownership verification.
-- **Loan Origination & Maker-Checker Workflow:** Customer application & KYC document upload (Cloudinary/local), Checker verification, Manager underwriting & vault disbursement, reducing-balance EMI calculator, and installment repayment tracking.
-- **Real-Time Fraud Detection Engine:** Pre-settlement risk evaluation on withdrawals/transfers combining DB-configured rules and Redis `ZSET` sliding-window velocity checks with fail-safe degraded fallback.
-- **Transactional Outbox & Kafka Streaming:** Atomic PostgreSQL outbox event persistence (`Propagation.MANDATORY`), scheduled Kafka publishing, exponential backoff retries, Dead Letter Topic (`.DLT`), and durable `ProcessedEvent` consumer idempotency.
-- **5-Agent LangGraph AI Banking Assistant:** Supervisor routing across **Banking Knowledge (RAG)**, **Financial Insights**, **Transaction Explanation**, **Fraud Explanation**, and **Loan Assistant** agents with LangSmith tracing, LangChain tools, pgvector semantic search, and Spring-verified identity isolation.
-- **Bank Reconciliation Engine & Observability:** CSV/Excel 4-way automated statement matching, Micrometer Prometheus metrics, Alertmanager rules, Grafana dashboard, and MDC `X-Correlation-ID` tracing.
+- **Authentication & Role-Based Access Control:** Customer registration, login, BCrypt password hashing, and RS256 asymmetric JWT authentication for `CUSTOMER`, `CHECKER`, `MANAGER`, and `ADMIN` roles.
+- **Loan Application & Document Upload:** Customers apply for Personal, Home, Education, or Business loans, preview reducing-balance EMIs, and upload supporting KYC/financial documents (`PAN`, `AADHAAR`, `INCOME_PROOF`, `BANK_STATEMENT`).
+- **Maker-Checker-Manager Workflow + Notifications:**
+  - **Customer (Maker):** Submits loan application + documents.
+  - **Checker:** Reviews uploaded documents, marks them `VERIFIED` or `REJECTED`, and forwards verified applications to the Manager (notifies customer).
+  - **Manager:** Approves (`"You Got Accepted! Loan Approved"`) or rejects the application and generates repayment schedules (notifies customer).
+- **AI Policy RAG Chatbot (Admin Policy Store + Q&A):**
+  - **Admin Policy Manager (`/admin/policies`):** Paste policy text directly or upload `.pdf` / `.txt` / `.md` files → chunked, embedded, and indexed into `pgvector` (with automatic in-memory vector fallback).
+  - **User AI Chatbot (`/customer/ai-assistant` & `/ai-assistant`):** Semantic vector retrieval + LangGraph RAG pipeline + Grok/Groq/OpenAI LLM (with grounded offline fallback) and clickable **Retrieved Context Chips** showing similarity scores and chunk excerpts.
 
 ---
 
@@ -29,162 +26,133 @@ Modern digital banking backends must solve three critical distributed systems ch
 
 | Layer | Technologies |
 |---|---|
-| **Backend Core** | Java 21 (Virtual Threads), Spring Boot 3.4.3, Spring Security, Spring Data JPA, Hibernate, HikariCP |
-| **Database & Migrations** | PostgreSQL 16 (`pgvector/pgvector:pg16`), Flyway (`V1` baseline, `V2` DB triggers, `V3` schema sync) |
-| **Caching & Messaging** | Redis 7 Alpine (`ZSET` sliding windows), Apache Kafka (KRaft), Transactional Outbox Pattern |
-| **AI & Multi-Agent** | Python 3.12+/3.14, FastAPI, LangChain (`@tool`), LangGraph Supervisor (`MemorySaver`), LangSmith (`@traceable`), pgvector, Groq / xAI Grok / OpenAI |
+| **Backend API** | Java 21, Spring Boot 3.4.3, Spring Security (RS256 JWT), Spring Data JPA, Hibernate, Flyway |
+| **Database & Vectors** | PostgreSQL 16 (`pgvector/pgvector:pg16` for core loan tables + policy embeddings) |
+| **AI Policy Service** | Python 3.12+/3.14, FastAPI, LangGraph, LangChain, LangSmith (`@traceable`), Groq / xAI Grok / OpenAI |
 | **Frontend** | Next.js 16.4.5 (App Router, Turbopack), React 19, TypeScript 5, Tailwind CSS 4 |
-| **DevOps & Monitoring** | Docker, Docker Compose, GitHub Actions CI, Prometheus v2.50.1, Grafana 10.3.3 |
+| **Deployment** | Docker Compose (`postgres`, `app`, `ai-service`, `frontend`), Render (Backend & AI), Vercel (Frontend) |
 
 ---
 
 ## System Architecture
 
-```
-┌────────────────────────────────────────────────────────────────────────────┐
-│             Next.js 16 Frontend (Vercel / Docker Port 3000)                │
-│     Public • Customer Portal • Checker • Manager • Admin • AI Chat UI      │
-└───────────────────────────────┬──────────────────────────┬─────────────────┘
-                                │ HTTPS (RS256 JWT Bearer) │ Public RAG Only
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│             Next.js 16 Frontend (Vercel / Docker Port 3000)             │
+│   Customer Portal • Checker Queue • Manager Queue • Admin • AI Chatbot  │
+└───────────────────────────────┬──────────────────────────┬──────────────┘
+                                │ HTTPS (RS256 JWT)        │ Policy RAG
                                 ▼                          ▼
-┌───────────────────────────────────────────┐  ┌─────────────────────────────┐
-│ Spring Boot 3.4.3 Modular Monolith (8080) │  │ FastAPI AI Service (8000)   │
-│ • 19 Controllers, 30 Services, 30 Repos   ├─►│ • LangGraph Supervisor      │
-│ • RS256 JWT + RTR + MFA + Rate Limiting   │  │ • 5 Specialist Agents       │
-│ • Double-Entry Ledger + Fraud Interceptor │◄─┤ • LangChain Tools + RAG     │
-│ • Unified TransactionalOutboxService      │  │ • LangSmith Tracing         │
-└──────┬───────────────────────┬────────────┘  └──────────────┬──────────────┘
-       │                       │                              │
-       ▼                       ▼                              ▼
-┌──────────────┐       ┌───────────────┐              ┌──────────────┐
-│ PostgreSQL 16│       │ Redis 7       │              │ pgvector     │
-│ Flyway + DB  │       │ Velocity &    │              │ Vector Store │
-│ Triggers     │       │ Rate Limiting │              │ (+ In-Mem)   │
-└──────┬───────┘       └───────────────┘              └──────────────┘
-       │
-       ▼ Scheduled Outbox Poller -> Apache Kafka (KRaft + Backoff Retries + .DLT)
+┌───────────────────────────────────────────┐  ┌──────────────────────────┐
+│     Spring Boot 3.4.3 Backend (8080)      │  │ FastAPI AI Service (8000)│
+│ • Auth & RBAC (Customer/Checker/Manager)  ├─►│ • Admin Policy Ingestion │
+│ • Loan Apply + Document Upload/Download   │  │   (Text Paste + PDF/TXT) │
+│ • Checker Verify & Manager Approve        │  │ • Vector Search (pgvec)  │
+│ • Customer In-App Notifications           │  │ • LangGraph Policy RAG   │
+└───────────────────┬───────────────────────┘  └────────────┬─────────────┘
+                    │                                       │
+                    └───────────────► PostgreSQL 16 ◄───────┘
+                                  (Core Tables + pgvector)
 ```
 
 ---
 
-## Banking Workflows
+## Core Workflows
 
-### Core Transfer & Double-Entry Flow
-```
-Transfer Request (Idempotency-Key)
-  ├─► 1. Auth + Customer Ownership Check
-  ├─► 2. Pre-Settlement Fraud Check (DB Rules + Redis ZSET Velocity)
-  │        └─ Score >= 81 (BLOCK) ──► Abort 403 + FraudAlert + Outbox Event
-  ├─► 3. Acquire PESSIMISTIC_WRITE Locks in Ascending Account ID Order
-  ├─► 4. Validate Sufficient Balance + Sum(Debit) == Sum(Credit)
-  └─► 5. Save LedgerTransaction + Immutable LedgerEntries (V2 Trigger Protected)
-```
-
-### Maker-Checker-Manager Loan Lifecycle
-```
-Customer Applies & Uploads KYC ─► Checker Verifies Docs & Forwards ─► Manager Approves & Disburses from BankVault ─► Monthly EMI Schedule & Repayments
+### 1. Loan Lifecycle & Notifications
+```text
+Customer Applies + Uploads Documents (SUBMITTED)
+  │
+  ▼
+Checker Reviews & Verifies Documents (DOCUMENTS_VERIFIED -> PENDING_MANAGER_APPROVAL)
+  └─► Customer Notification: "Document Verified" / "Documents Verified — Forwarded to Manager"
+  │
+  ▼
+Manager Approves or Rejects (APPROVED / DISBURSED / REJECTED)
+  └─► Customer Notification: "You Got Accepted! Loan Approved" (or Rejection Reason)
 ```
 
----
-
-## AI Multi-Agent Architecture
-
+### 2. AI Policy Chatbot Flow
+```text
+Admin adds policy (Paste Text or Upload PDF/TXT) ─► Chunked & Embedded ─► pgvector / Memory Vector Store
+                                                                                  │
+User asks question ─► Embed Query ─► Top-K Vector Search ─► Grounded LLM Answer + Source Context Chips
 ```
-Customer Query ─► Spring Boot /api/ai/chat (Verifies JWT, Injects X-Authenticated-User + Service Token)
-                        │
-                        ▼
-               LangGraph Supervisor (Intent Classification + Guardrails + LangSmith Trace)
-                 ├──► Banking Knowledge Agent      (RAG + pgvector + Citations)
-                 ├──► Financial Insights Agent     (Live Balances, Inflow/Outflow)
-                 ├──► Transaction Explanation Agent (Ownership-Verified Ledger Splits)
-                 ├──► Fraud Explanation Agent      (Read-Only Risk Score Advisory)
-                 └──► Loan Assistant Agent         (Deterministic Reducing-Balance EMI)
-```
-
----
-
-## Database Overview
-
-- **32 JPA `@Entity` Tables** & **25 Domain Enums** versioned via **Flyway** (`ddl-auto: validate`):
-  - **Identity & Sessions:** `app_users`, `refresh_tokens`, `user_sessions`
-  - **Customer & Accounts:** `customers`, `kyc_documents`, `bank_accounts`, `ledger_accounts`, `account_balances`
-  - **Immutable Ledger:** `ledger_transactions`, `ledger_entries` *(protected by `trg_ledger_entries_immutable`)*, `transaction_reversals`
-  - **Loans & Vault:** `loan_applications`, `loan_documents`, `loan_audit_logs`, `loan_repayments`, `bank_vaults`, `vault_transactions`
-  - **Fraud, Reconciliation & Events:** `fraud_rules`, `fraud_assessments`, `fraud_alerts`, `fraud_investigations`, `bank_statements`, `bank_statement_items`, `reconciliation_batches`, `reconciliation_discrepancies`, `outbox_events`, `processed_events`, `notifications`
-  - **AI Vector Store:** `policy_documents`, `policy_chunks` (`pgvector`)
-
-See [docs/DATABASE_DESIGN.md](docs/DATABASE_DESIGN.md) for full details.
-
----
-
-## Documentation & API Reference
-
-- **Swagger / OpenAPI UI (when running):** `http://localhost:8080/swagger-ui.html` | FastAPI Docs: `http://localhost:8000/docs`
-- [System Design & Core Architecture](docs/SYSTEM_DESIGN.md)
-- [REST API Reference (Spring Boot + FastAPI)](docs/API_DOCUMENTATION.md)
-- [Database Design & Flyway Migrations](docs/DATABASE_DESIGN.md)
-- [Multi-Agent AI, RAG & LangSmith Architecture](docs/AI_ARCHITECTURE.md)
-- [Local, Docker & Cloud Setup Guide](docs/SETUP_GUIDE.md)
-- [SDE-1 Interview Preparation Guide](docs/INTERVIEW_PREPARATION_GUIDE.md)
 
 ---
 
 ## Setup & Installation
 
-### 1. Configure Environment Variables
-Copy `.env.example` to `.env` and set your local or cloud values (never commit `.env`):
+### 1. Environment Variables
+Copy `.env.example` to `.env` and fill in your values (never commit `.env`):
 ```bash
 cp .env.example .env
 ```
 
-### 2. Full-Stack Run with Docker Compose (Recommended)
+Key variables:
+- **PostgreSQL:** `DB_URL` / `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USERNAME`, `DB_PASSWORD`
+- **AI Service:** `AI_SERVICE_URL`, `DATABASE_URL`, `USE_PGVECTOR=true`, `GROQ_API_KEY` (or `XAI_API_KEY` / `OPENAI_API_KEY`)
+- **Frontend:** `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_AI_URL`
+
+### 2. Run Everything with Docker Compose
 ```bash
 docker compose up --build -d
 ```
-Starts **PostgreSQL 16 (pgvector)** (`5432`), **Redis 7** (`6379`), **Kafka KRaft** (`9092`), **Spring Boot Core** (`8080`), **FastAPI AI** (`8000`), **Next.js Frontend** (`3000`), **Prometheus** (`9090`), and **Grafana** (`3001`).
+Starts **PostgreSQL + pgvector** (`5432`), **Spring Boot Backend** (`8080`), **FastAPI AI Service** (`8000`), and **Next.js Frontend** (`3000`).
 
-### 3. Run Services Individually (Local Dev)
+### 3. Run Locally Without Docker
 ```bash
-# Backend (Spring Boot)
+# 1. Spring Boot Backend (port 8080)
 ./mvnw spring-boot:run
 
-# AI Service (FastAPI)
+# 2. FastAPI AI Policy Service (port 8000)
 cd ai-service && uvicorn app.main:app --reload --port 8000
 
-# Frontend (Next.js)
+# 3. Next.js Frontend (port 3000)
 npm --prefix frontend install && npm --prefix frontend run dev
 ```
 
 ---
 
-## Testing Instructions
+## Testing & Verification
 
 ```bash
-# 1. Java Backend Unit & Integration Tests (244 tests)
+# 1. Backend Unit & Controller Tests (158 tests)
 ./mvnw clean test
 
-# 2. Python AI Multi-Agent, RAG & Guardrail Tests (58 tests)
+# 2. AI Policy RAG & Endpoint Tests (44 tests)
 pytest ai-service/tests -v
 
-# 3. Next.js Production Build & Typecheck (23 routes)
+# 3. Frontend Production Build & Typecheck (20 routes)
 npm --prefix frontend run build
+
+# 4. Docker Compose Config Validation
+docker compose config --quiet
 ```
 
 ---
 
-## Frontend UI Portals (Screenshots Section)
+## Main UI Routes
 
-Once running at `http://localhost:3000`, capture and add screenshots in `docs/screenshots/` for:
-- **Customer Dashboard (`/customer/dashboard`)** — Operative accounts, P2P transfers, and transaction ledger
-- **Multi-Agent AI Assistant (`/customer/ai-assistant`)** — Interactive 5-agent banking chat with policy citations
-- **Checker & Manager Loan Queues (`/checker/dashboard`, `/manager/dashboard`)** — Dual-control KYC verification, approval & vault disbursement
-- **Admin Fraud & Reconciliation Portals (`/admin/fraud`, `/admin/reconciliation`, `/admin/events`)** — Risk simulator, 4-way CSV/XLSX matching, and Kafka outbox monitor
+| Role | Route | Purpose |
+|---|---|---|
+| **Public / Auth** | `/login`, `/register` | Sign in or register as a customer |
+| **Customer** | `/customer/dashboard` | Loan status overview & quick actions |
+| **Customer** | `/customer/apply`, `/customer/documents` | Apply for a loan and upload documents |
+| **Customer** | `/customer/notifications` | View Checker verification & Manager approval alerts |
+| **Customer / Public** | `/customer/ai-assistant`, `/ai-assistant` | Ask questions against active banking policies |
+| **Checker** | `/checker/dashboard` | Verify/reject customer documents & forward to Manager |
+| **Manager** | `/manager/dashboard` | Approve ("Accept") or reject verified applications |
+| **Admin** | `/admin/policies` | Paste policy text or upload PDF/TXT files into the AI vector store |
+| **Admin** | `/admin/users`, `/admin/applications`, `/admin/audit` | Manage users, view loans, and inspect audit logs |
 
 ---
 
-## Future Improvements
+## API Docs & Further Reading
 
-- Replace LangGraph `MemorySaver` with `AsyncPostgresSaver` for durable cross-restart multi-turn AI chat memory.
-- Stream PostgreSQL WAL directly to Kafka via Debezium CDC for zero-polling transactional outbox latency.
-- Migrate Next.js access/refresh tokens to encrypted `HttpOnly` cookies.
-- Add Spring Batch End-of-Day (EOD) automated trial balance reconciliation and interest accrual jobs.
+- **Spring Boot Swagger UI:** `http://localhost:8080/swagger-ui.html`
+- **FastAPI AI Docs:** `http://localhost:8000/docs`
+- [Local & Cloud Setup Guide](docs/SETUP_GUIDE.md)
+- [API Documentation](docs/API_DOCUMENTATION.md)
+- [Database Design](docs/DATABASE_DESIGN.md)
+- [Interview Preparation Guide](docs/INTERVIEW_PREPARATION_GUIDE.md)
