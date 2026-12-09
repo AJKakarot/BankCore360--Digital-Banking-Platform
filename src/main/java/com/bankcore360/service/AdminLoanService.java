@@ -5,8 +5,11 @@ import com.bankcore360.dto.LoanAuditLogResponse;
 import com.bankcore360.entity.LoanApplication;
 import com.bankcore360.entity.LoanStatus;
 import com.bankcore360.entity.LoanType;
+import com.bankcore360.exception.LoanApplicationNotFoundException;
 import com.bankcore360.repository.CustomerRepository;
 import com.bankcore360.repository.LoanApplicationRepository;
+import com.bankcore360.repository.LoanDocumentRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
@@ -24,6 +27,9 @@ public class AdminLoanService {
     private final CustomerRepository customerRepository;
     private final LoanApplicationRepository loanApplicationRepository;
     private final LoanAuditService loanAuditService;
+
+    @Autowired(required = false)
+    private LoanDocumentRepository loanDocumentRepository;
 
     public AdminLoanService(CustomerRepository customerRepository,
                             LoanApplicationRepository loanApplicationRepository,
@@ -109,6 +115,33 @@ public class AdminLoanService {
                 .stream()
                 .map(this::mapToResponse)
                 .toList();
+    }
+
+    @Transactional
+    public String deleteApplication(Long applicationId, String adminUsername) {
+        LoanApplication app = loanApplicationRepository.findById(applicationId)
+                .orElseThrow(() -> new LoanApplicationNotFoundException("Loan application with ID " + applicationId + " not found"));
+
+        String ref = app.getApplicationReference();
+        if (loanDocumentRepository != null) {
+            var docs = loanDocumentRepository.findByLoanApplicationIdOrderByUploadedAtDesc(applicationId);
+            if (docs != null && !docs.isEmpty()) {
+                loanDocumentRepository.deleteAll(docs);
+            }
+        }
+        loanApplicationRepository.delete(app);
+
+        loanAuditService.logAction(
+                ref,
+                adminUsername != null ? adminUsername : "ADMIN",
+                "ROLE_ADMIN",
+                "LOAN_APPLICATION_DELETED",
+                app.getStatus().name(),
+                "DELETED",
+                "Admin deleted loan application " + ref
+        );
+
+        return ref;
     }
 
     private com.bankcore360.dto.LoanApplicationResponse mapToResponse(LoanApplication app) {

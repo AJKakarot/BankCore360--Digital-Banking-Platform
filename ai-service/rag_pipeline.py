@@ -229,6 +229,8 @@ class RagPipeline:
         Loads persisted policies from PostgreSQL if present, otherwise seeds
         default sample policies on startup when vector store is empty.
         """
+        if getattr(memory_vector_store, "suppress_auto_seed", False):
+            return
         loaded = db_manager.load_all_to_memory(memory_vector_store)
         if loaded > 0 or len(memory_vector_store.documents) > 0:
             return

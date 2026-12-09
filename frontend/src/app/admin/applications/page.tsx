@@ -2,30 +2,30 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Search, RefreshCw } from "lucide-react";
-import { fetchAdminApplications, LoanApplication, getActiveUser } from "@/lib/api";
-
-const INITIAL_APPLICATIONS: LoanApplication[] = [
-  { id: 101, applicationReference: "LN-2026-AB12CD", customerFullName: "John Doe", customerEmail: "john@example.com", loanType: "PERSONAL", requestedAmount: 200000, tenureMonths: 24, purpose: "Home renovation", status: "UNDER_REVIEW", submittedAt: "2026-11-06T10:00:00Z" },
-  { id: 102, applicationReference: "LN-2026-XY8899", customerFullName: "John Doe", customerEmail: "john@example.com", loanType: "EDUCATION", requestedAmount: 500000, tenureMonths: 60, purpose: "Higher education", status: "APPROVED", submittedAt: "2026-11-01T09:00:00Z" },
-  { id: 103, applicationReference: "LN-2026-CHK01", customerFullName: "Arjun Sharma", customerEmail: "arjun@example.com", loanType: "PERSONAL", requestedAmount: 150000, tenureMonths: 24, purpose: "Medical", status: "PENDING_MANAGER_APPROVAL", submittedAt: "2026-11-07T11:00:00Z" },
-];
+import { Search, RefreshCw, Trash2 } from "lucide-react";
+import { toast } from "@/components/ui/Toast";
+import {
+  fetchAdminApplications,
+  deleteAdminApplication,
+  LoanApplication,
+  getActiveUser
+} from "@/lib/api";
 
 export default function AdminApplicationsPage() {
   const router = useRouter();
-  const [applications, setApplications] = useState<LoanApplication[]>(INITIAL_APPLICATIONS);
-  const [loading, setLoading] = useState(false);
+  const [applications, setApplications] = useState<LoanApplication[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [filter, setFilter] = useState("");
 
   const loadApplications = async () => {
     setLoading(true);
     try {
       const data = await fetchAdminApplications();
-      if (data && data.length > 0) {
-        setApplications(data);
-      }
-    } catch {
-      // Fallback
+      setApplications(data || []);
+    } catch (err: any) {
+      toast.error("Failed to Load Loans", err.message || "Could not load loan registry.");
+      setApplications([]);
     } finally {
       setLoading(false);
     }
@@ -40,11 +40,28 @@ export default function AdminApplicationsPage() {
     loadApplications();
   }, [router]);
 
+  const handleDeleteApplication = async (app: LoanApplication) => {
+    if (!window.confirm(`Delete loan application ${app.applicationReference} for ${app.customerFullName || "this customer"}?`)) {
+      return;
+    }
+    setDeletingId(app.id);
+    try {
+      await deleteAdminApplication(app.id, app.applicationReference);
+      setApplications((prev) => prev.filter((a) => a.id !== app.id));
+      toast.info("Loan Deleted", `Removed ${app.applicationReference} from registry.`);
+    } catch (err: any) {
+      toast.error("Delete Failed", err.message || "Could not delete loan application.");
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const filtered = applications.filter(
     (a) =>
       a.applicationReference?.toLowerCase().includes(filter.toLowerCase()) ||
       a.customerFullName?.toLowerCase().includes(filter.toLowerCase()) ||
-      a.loanType?.toLowerCase().includes(filter.toLowerCase())
+      a.loanType?.toLowerCase().includes(filter.toLowerCase()) ||
+      a.status?.toLowerCase().includes(filter.toLowerCase())
   );
 
   return (
@@ -57,7 +74,7 @@ export default function AdminApplicationsPage() {
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">Loan Applications</h1>
           <p className="text-xs sm:text-sm text-neutral-400">
-            Complete registry of all customer applications and current statuses.
+            Complete registry of all customer applications. Admin can review or delete any loan application.
           </p>
         </div>
 
@@ -74,15 +91,17 @@ export default function AdminApplicationsPage() {
           </div>
           <button
             onClick={loadApplications}
+            disabled={loading}
             className="p-3 rounded-full border border-[#262626] bg-[#141414] text-neutral-400 hover:text-white transition"
+            title="Refresh"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
           </button>
         </div>
       </div>
 
-      <div className="bg-[#1C1C1C] border border-[#262626] rounded-2xl shadow-xl overflow-hidden">
-        <table className="w-full text-left text-xs">
+      <div className="bg-[#1C1C1C] border border-[#262626] rounded-2xl shadow-xl overflow-x-auto">
+        <table className="w-full text-left text-xs min-w-[640px]">
           <thead className="bg-[#141414] text-neutral-400 border-b border-[#262626]">
             <tr>
               <th className="p-4 font-semibold">Reference</th>
@@ -90,24 +109,49 @@ export default function AdminApplicationsPage() {
               <th className="p-4 font-semibold">Product</th>
               <th className="p-4 font-semibold">Amount</th>
               <th className="p-4 font-semibold">Tenure</th>
-              <th className="p-4 font-semibold text-right">Status</th>
+              <th className="p-4 font-semibold">Status</th>
+              <th className="p-4 font-semibold text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-[#262626] text-neutral-300">
-            {filtered.map((app) => (
-              <tr key={app.id} className="hover:bg-[#222222] transition">
-                <td className="p-4 font-mono font-bold text-white">{app.applicationReference}</td>
-                <td className="p-4">{app.customerFullName || "Customer"}</td>
-                <td className="p-4 font-semibold text-white">{app.loanType}</td>
-                <td className="p-4 font-bold text-white">₹{app.requestedAmount?.toLocaleString()}</td>
-                <td className="p-4 text-neutral-400">{app.tenureMonths} Months</td>
-                <td className="p-4 text-right">
-                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#141414] text-[#CAFF33] border border-[#262626]">
-                    {app.status}
-                  </span>
+            {loading ? (
+              <tr>
+                <td colSpan={7} className="p-8 text-center text-neutral-500">
+                  Loading loan applications...
                 </td>
               </tr>
-            ))}
+            ) : filtered.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="p-8 text-center text-neutral-500">
+                  No loan applications found.
+                </td>
+              </tr>
+            ) : (
+              filtered.map((app) => (
+                <tr key={app.id} className="hover:bg-[#222222] transition">
+                  <td className="p-4 font-mono font-bold text-white">{app.applicationReference}</td>
+                  <td className="p-4">{app.customerFullName || "Customer"}</td>
+                  <td className="p-4 font-semibold text-white">{app.loanType}</td>
+                  <td className="p-4 font-bold text-white">₹{app.requestedAmount?.toLocaleString()}</td>
+                  <td className="p-4 text-neutral-400">{app.tenureMonths} Months</td>
+                  <td className="p-4">
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#141414] text-[#CAFF33] border border-[#262626]">
+                      {app.status}
+                    </span>
+                  </td>
+                  <td className="p-4 text-right">
+                    <button
+                      onClick={() => handleDeleteApplication(app)}
+                      disabled={deletingId === app.id}
+                      className="p-1.5 text-neutral-400 hover:text-red-400 disabled:opacity-40 transition"
+                      title="Delete Loan Application"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

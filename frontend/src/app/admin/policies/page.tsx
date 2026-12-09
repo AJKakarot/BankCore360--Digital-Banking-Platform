@@ -29,7 +29,8 @@ import {
   addAiPolicyText,
   uploadAiPolicyFile,
   toggleAiPolicyStatus,
-  deleteAiPolicy
+  deleteAiPolicy,
+  deleteAllAiPolicies
 } from "@/lib/api";
 import VectorConstellation from "@/components/VectorConstellation";
 
@@ -190,6 +191,20 @@ export default function AdminPoliciesPage() {
     }
   };
 
+  const handleDeleteAll = async () => {
+    if (policies.length === 0) return;
+    if (!window.confirm(`Delete all ${policies.length} indexed policies from AI vector store?`)) return;
+    try {
+      await deleteAllAiPolicies();
+      setPolicies([]);
+      setInspectedPolicy(null);
+      setVectorPoints([]);
+      toast.info("All Policies Deleted", "Vector store cleared. Add your new policies above.");
+    } catch (err: any) {
+      toast.error("Delete Failed", err.message || "Could not clear policies");
+    }
+  };
+
   return (
     <div className="bg-[#141414] text-white space-y-6 py-6 px-4 sm:px-6 max-w-6xl mx-auto animate-fade-in">
       <div className="bg-[#1C1C1C] border border-[#262626] rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-xl">
@@ -213,6 +228,15 @@ export default function AdminPoliciesPage() {
             <RefreshCw className={`w-3.5 h-3.5 text-[#CAFF33] ${loading ? "animate-spin" : ""}`} />
             <span>Refresh</span>
           </button>
+          {policies.length > 0 && (
+            <button
+              onClick={handleDeleteAll}
+              className="bg-red-950/50 hover:bg-red-900/70 text-red-300 px-4 py-2.5 rounded-full text-xs font-semibold border border-red-800/50 flex items-center space-x-1.5 transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete All</span>
+            </button>
+          )}
           <Link
             href="/customer/ai-assistant"
             className="bg-[#CAFF33] hover:bg-[#b8eb2a] text-black px-5 py-2.5 rounded-full text-xs font-bold flex items-center space-x-1.5"

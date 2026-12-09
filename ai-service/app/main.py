@@ -265,3 +265,10 @@ def delete_policy(doc_id: int):
         raise HTTPException(status_code=404, detail="Document not found")
     db_manager.delete_document_pgvector(doc_id)
     return {"message": f"Policy {doc_id} successfully deleted."}
+
+
+@app.delete("/api/ai/admin/policies", tags=["Admin Policies"])
+def delete_all_policies():
+    count = memory_vector_store.clear_all_documents()
+    db_manager.delete_all_documents_pgvector()
+    return {"deletedCount": count, "message": f"Deleted all {count} policies from vector store."}

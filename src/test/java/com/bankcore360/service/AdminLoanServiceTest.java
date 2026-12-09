@@ -23,8 +23,10 @@ import org.springframework.data.domain.Pageable;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -104,6 +106,19 @@ class AdminLoanServiceTest {
 
         assertThat(result).hasSize(1);
         assertThat(result.get(0).getApplicationReference()).isEqualTo("LN-1");
+    }
+
+    @Test
+    @DisplayName("Should delete loan application and log audit event")
+    void shouldDeleteLoanApplication() {
+        LoanApplication app1 = new LoanApplication("LN-DEL-1", customer, LoanType.PERSONAL, new BigDecimal("100000.00"), 12, "Test");
+        app1.setId(77L);
+        when(loanApplicationRepository.findById(77L)).thenReturn(Optional.of(app1));
+
+        String ref = adminLoanService.deleteApplication(77L, "admin");
+
+        assertThat(ref).isEqualTo("LN-DEL-1");
+        verify(loanApplicationRepository).delete(app1);
     }
 }
 

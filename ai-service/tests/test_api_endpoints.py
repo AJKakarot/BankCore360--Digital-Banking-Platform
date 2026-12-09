@@ -180,3 +180,20 @@ def test_vector_constellation_and_query_star_projection(client):
         client.delete(f"/api/ai/admin/policies/{doc_id}")
 
 
+def test_delete_all_policies_stays_empty(client):
+    from rag_pipeline import rag_pipeline
+
+    try:
+        del_res = client.delete("/api/ai/admin/policies")
+        assert del_res.status_code == 200
+        assert "deletedCount" in del_res.json()
+
+        list_res = client.get("/api/ai/admin/policies")
+        assert list_res.status_code == 200
+        assert list_res.json() == []
+    finally:
+        memory_vector_store.suppress_auto_seed = False
+        rag_pipeline.seed_sample_policies()
+
+
+

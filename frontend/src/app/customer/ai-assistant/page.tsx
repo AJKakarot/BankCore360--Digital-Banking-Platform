@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 import {
   Bot,
   Sparkles,
@@ -16,6 +17,7 @@ import {
 import {
   askAiAssistant,
   fetchAiVectors,
+  getActiveUser,
   AiChatResponse,
   SourceCitation,
   VectorPoint
@@ -148,6 +150,8 @@ function renderCleanMarkdown(content: string) {
 }
 
 export default function AiAssistantPage() {
+  const router = useRouter();
+  const [authReady, setAuthReady] = useState(false);
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [inputQuery, setInputQuery] = useState("");
   const [loading, setLoading] = useState(false);
@@ -164,10 +168,17 @@ export default function AiAssistantPage() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    const user = getActiveUser();
+    const token = user?.accessToken || user?.token;
+    if (!user || !token) {
+      router.replace("/login?redirect=/customer/ai-assistant");
+      return;
+    }
+    setAuthReady(true);
     fetchAiVectors().then((vs) => {
       if (vs?.points) setVectorPoints(vs.points);
     });
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -237,19 +248,32 @@ export default function AiAssistantPage() {
           );
         }
       }, 15);
-    } catch {
+    } catch (err: any) {
+      const msg = err?.message || "AI Policy Assistant could not be reached. Please try again in a moment.";
+      if (msg.toLowerCase().includes("sign in")) {
+        router.replace("/login?redirect=/customer/ai-assistant");
+        return;
+      }
       setMessages((prev) => [
         ...prev,
         {
           id: (Date.now() + 2).toString(),
           sender: "assistant",
-          text: "AI Policy Assistant could not be reached. Please try again in a moment.",
+          text: msg,
           timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         },
       ]);
       setLoading(false);
     }
   };
+
+  if (!authReady) {
+    return (
+      <div className="bg-[#0D0D0D] text-neutral-400 h-[calc(100vh-5rem)] flex items-center justify-center text-xs">
+        Checking sign-in session...
+      </div>
+    );
+  }
 
   return (
     <div className="bg-[#0D0D0D] text-white h-[calc(100vh-5rem)] flex overflow-hidden relative">

@@ -22,6 +22,7 @@ class InMemoryVectorStore:
         self.chunks: List[Dict[str, Any]] = []
         self._doc_id_counter = 1
         self._chunk_id_counter = 1
+        self.suppress_auto_seed = False
 
     def add_document(self, title: str, filename: str, category: str, loan_type: Optional[str],
                      version: str, uploaded_by: str, chunks_data: List[Dict[str, Any]],
@@ -94,7 +95,16 @@ class InMemoryVectorStore:
             return False
         del self.documents[doc_id]
         self.chunks = [ch for ch in self.chunks if ch["document_id"] != doc_id]
+        if len(self.documents) == 0:
+            self.suppress_auto_seed = True
         return True
+
+    def clear_all_documents(self) -> int:
+        count = len(self.documents)
+        self.documents.clear()
+        self.chunks.clear()
+        self.suppress_auto_seed = True
+        return count
 
     def similarity_search(self, query_vector: List[float], top_k: int = 3,
                           category: Optional[str] = None, loan_type: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -345,6 +355,20 @@ class DatabaseManager:
         except Exception as e:
             db.rollback()
             logger.warning(f"Failed deleting policy in PostgreSQL: {e}")
+        finally:
+            db.close()
+
+    def delete_all_documents_pgvector(self) -> None:
+        if not self.use_postgres or not self.SessionLocal:
+            return
+        db = self.SessionLocal()
+        try:
+            db.query(PolicyChunkModel).delete()
+            db.query(PolicyDocumentModel).delete()
+            db.commit()
+        except Exception as e:
+            db.rollback()
+            logger.warning(f"Failed clearing policies in PostgreSQL: {e}")
         finally:
             db.close()
 

@@ -151,6 +151,14 @@ public class AiAssistantService {
                 .body(Object.class);
     }
 
+    public Object deleteAllPolicies() {
+        return restClient.delete()
+                .uri("/api/ai/admin/policies")
+                .header("X-Internal-Service-Token", internalServiceToken)
+                .retrieve()
+                .body(Object.class);
+    }
+
     public Map<String, Object> explainEmi(BigDecimal principal, BigDecimal interestRate, Integer tenureMonths) {
         if (principal == null) principal = new BigDecimal("100000.00");
         if (interestRate == null) interestRate = new BigDecimal("10.50");

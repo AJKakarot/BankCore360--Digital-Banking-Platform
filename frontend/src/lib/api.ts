@@ -564,30 +564,40 @@ export async function askAiAssistant(message: string, category?: string, threadI
   const activeUser = getActiveUser();
   const hasToken = !!(activeUser?.accessToken || activeUser?.token);
 
-  // 1. Try authenticated Spring Boot AI proxy first when logged in
-  if (hasToken) {
-    try {
-      const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/ai/chat`, {
-        method: "POST",
-        headers: getAuthHeaders(),
-        body: JSON.stringify({
-          message,
-          category,
-          threadId: threadId || (activeUser?.username ? `thread_${activeUser.username}` : undefined)
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data && (data.response || data.answer)) {
-          return data;
-        }
-      }
-    } catch {
-      // Fallback directly to AI service below
-    }
+  if (!activeUser || !hasToken) {
+    clearSession();
+    throw new Error("Please sign in to use the AI Banking Assistant.");
   }
 
-  // 2. Call AI Policy RAG service directly
+  // 1. Try authenticated Spring Boot AI proxy
+  try {
+    const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/ai/chat`, {
+      method: "POST",
+      headers: getAuthHeaders(),
+      body: JSON.stringify({
+        message,
+        category,
+        threadId: threadId || (activeUser?.username ? `thread_${activeUser.username}` : undefined)
+      }),
+    });
+    if (res.status === 401) {
+      clearSession();
+      throw new Error("Session expired. Please sign in again to use the AI Assistant.");
+    }
+    if (res.ok) {
+      const data = await res.json();
+      if (data && (data.response || data.answer)) {
+        return data;
+      }
+    }
+  } catch (err: any) {
+    if (err?.message?.toLowerCase().includes("sign in")) {
+      throw err;
+    }
+    // Fallback directly to AI service if Spring Boot proxy is unreachable
+  }
+
+  // 2. Fallback to AI Policy RAG service (authenticated user only)
   try {
     const res = await fetch(`${AI_SERVICE_API}/api/ai/chat`, {
       method: "POST",
@@ -719,6 +729,18 @@ export async function deleteAiPolicy(docId: number): Promise<void> {
   if (!direct.ok) throw new Error("Failed to delete policy");
 }
 
+export async function deleteAllAiPolicies(): Promise<void> {
+  try {
+    const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/ai/admin/policies`, {
+      method: "DELETE",
+      headers: getAuthHeaders(),
+    });
+    if (res.ok) return;
+  } catch {}
+  const direct = await fetch(`${AI_SERVICE_API}/api/ai/admin/policies`, { method: "DELETE" });
+  if (!direct.ok) throw new Error("Failed to delete all policies");
+}
+
 export async function fetchAiVectors(highlightDocId?: number): Promise<VectorSpaceResponse> {
   const qs = highlightDocId ? `?highlightDocId=${encodeURIComponent(String(highlightDocId))}` : "";
   try {
@@ -801,15 +823,41 @@ export async function updateUserRole(
 }
 
 export async function fetchAdminApplications(): Promise<LoanApplication[]> {
-  try {
-    const res = await fetch(`${SPRING_BOOT_API}/api/admin/loans`, {
-      headers: getAuthHeaders(),
-    });
-    if (res.ok) return await res.json();
-  } catch {
-    // Fallback
+  const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/admin/loans`, {
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, "Failed to load loan applications"));
   }
-  return fetchMyApplications();
+  return res.json();
+}
+
+export async function deleteAdminApplication(appId: number, applicationReference?: string): Promise<void> {
+  const res = await fetchWithAuth(`${SPRING_BOOT_API}/api/admin/loans/${appId}`, {
+    method: "DELETE",
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    throw new Error(await parseApiError(res, "Failed to delete loan application"));
+  }
+  if (typeof window !== "undefined") {
+    try {
+      const raw = localStorage.getItem("bankcore360_active_applications");
+      if (raw) {
+        const list = JSON.parse(raw);
+        const filtered = list.filter((a: any) => a.id !== appId && a.applicationReference !== applicationReference);
+        localStorage.setItem("bankcore360_active_applications", JSON.stringify(filtered));
+      }
+      if (applicationReference) {
+        const rawDocs = localStorage.getItem("bankcore360_uploaded_docs");
+        if (rawDocs) {
+          const docsMap = JSON.parse(rawDocs);
+          delete docsMap[applicationReference];
+          localStorage.setItem("bankcore360_uploaded_docs", JSON.stringify(docsMap));
+        }
+      }
+    } catch {}
+  }
 }
 
 export async function fetchAdminAuditLogs(page = 0, size = 20): Promise<{ content: AuditLogItem[] }> {

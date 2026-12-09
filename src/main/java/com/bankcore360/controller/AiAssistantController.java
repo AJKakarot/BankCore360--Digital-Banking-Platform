@@ -108,5 +108,12 @@ public class AiAssistantController {
     public ResponseEntity<Object> deletePolicy(@PathVariable Long docId) {
         return ResponseEntity.ok(aiAssistantService.deletePolicy(docId));
     }
+
+    @DeleteMapping("/admin/policies")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Delete all indexed AI policies")
+    public ResponseEntity<Object> deleteAllPolicies() {
+        return ResponseEntity.ok(aiAssistantService.deleteAllPolicies());
+    }
 }
 

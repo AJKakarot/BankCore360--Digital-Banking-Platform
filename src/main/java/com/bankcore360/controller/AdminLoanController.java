@@ -11,9 +11,11 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/admin/loans")
@@ -50,6 +52,19 @@ public class AdminLoanController {
     public ResponseEntity<List<LoanApplicationResponse>> getAllApplications() {
         List<LoanApplicationResponse> applications = adminLoanService.getAllApplications();
         return ResponseEntity.ok(applications);
+    }
+
+    @DeleteMapping("/{applicationId}")
+    @Operation(summary = "Delete a customer loan application", description = "Allows Admin to delete a customer's loan application and attached documents")
+    public ResponseEntity<Map<String, Object>> deleteApplication(@PathVariable Long applicationId,
+                                                                 Authentication authentication) {
+        String actor = authentication != null ? authentication.getName() : "ADMIN";
+        String reference = adminLoanService.deleteApplication(applicationId, actor);
+        return ResponseEntity.ok(Map.of(
+                "deleted", true,
+                "id", applicationId,
+                "applicationReference", reference
+        ));
     }
 }
 
