@@ -61,9 +61,10 @@ def apply_banking_guardrails(query: str, answer: str) -> Tuple[str, List[str]]:
 
 
 GENERIC_STOP_WORDS = {
-    "what", "where", "when", "which", "whom", "whose", "how", "why",
-    "does", "have", "with", "from", "that", "this", "these", "those",
-    "for", "and", "the", "are", "you", "your", "can", "about",
+    "what", "where", "when", "which", "whom", "whose", "how", "why", "who",
+    "does", "have", "has", "with", "from", "that", "this", "these", "those",
+    "for", "and", "the", "are", "you", "your", "can", "about", "tell", "give",
+    "show", "know", "explain", "please", "details", "information", "me", "my",
     "policy", "policies", "bank", "banking", "bankcore360", "loan", "loans", "lending", "terms", "rules", "rule",
 }
 
@@ -96,18 +97,18 @@ def _retrieve_node(state: ChatGraphState) -> Dict[str, Any]:
 
     candidates = rag_pipeline.retrieve(
         query=query,
-        top_k=5,
+        top_k=8,
         category=state.get("category"),
         loan_type=state.get("loan_type"),
     )
 
-    # Filter out irrelevant matches (require meaningful keyword overlap or strong vector similarity)
+    # Filter out irrelevant matches (require meaningful keyword/title overlap or strong vector similarity)
     relevant: List[Dict[str, Any]] = []
     for item in candidates:
         sim = float(item.get("similarity_score") or 0.0)
-        kw = _keyword_overlap_score(query, item.get("content", "") + " " + item.get("document_title", ""))
-        if (kw >= 0.25 and sim >= 0.12) or kw >= 0.40 or sim >= 0.45:
-            combined = round(max(sim, min(0.99, sim * 0.7 + kw * 0.5)), 4)
+        kw = _keyword_overlap_score(query, f"{item.get('document_title', '')} {item.get('category', '')} {item.get('content', '')}")
+        if (kw >= 0.25 and sim >= 0.12) or kw >= 0.35 or sim >= 0.45:
+            combined = round(max(sim, min(0.99, sim * 0.65 + kw * 0.55)), 4)
             relevant.append({**item, "similarity_score": combined})
 
     relevant.sort(key=lambda x: x["similarity_score"], reverse=True)

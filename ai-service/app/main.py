@@ -103,6 +103,7 @@ def health_check():
         "status": "UP",
         "service": "BankCore360 AI Banking Policy Assistant",
         "framework": "LangGraph Policy RAG",
+        "postgresConnected": db_manager.use_postgres,
         "activePolicies": len([d for d in memory_vector_store.documents.values() if d.get("is_active")]),
     }
 
@@ -260,15 +261,16 @@ def publish_policy(doc_id: int):
 
 @app.delete("/api/ai/admin/policies/{doc_id}", tags=["Admin Policies"])
 def delete_policy(doc_id: int):
-    deleted = memory_vector_store.delete_document(doc_id)
-    if not deleted:
+    mem_deleted = memory_vector_store.delete_document(doc_id)
+    pg_deleted = db_manager.delete_document_pgvector(doc_id)
+    if not mem_deleted and not pg_deleted:
         raise HTTPException(status_code=404, detail="Document not found")
-    db_manager.delete_document_pgvector(doc_id)
-    return {"message": f"Policy {doc_id} successfully deleted."}
+    return {"message": f"Policy {doc_id} successfully deleted from database and vector store."}
 
 
 @app.delete("/api/ai/admin/policies", tags=["Admin Policies"])
 def delete_all_policies():
-    count = memory_vector_store.clear_all_documents()
-    db_manager.delete_all_documents_pgvector()
-    return {"deletedCount": count, "message": f"Deleted all {count} policies from vector store."}
+    mem_count = memory_vector_store.clear_all_documents()
+    pg_count = db_manager.delete_all_documents_pgvector()
+    count = max(mem_count, pg_count)
+    return {"deletedCount": count, "message": f"Deleted all {count} policies from database and vector store."}

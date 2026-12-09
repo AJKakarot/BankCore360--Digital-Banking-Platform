@@ -146,8 +146,8 @@ class RagPipeline:
         if not chunks:
             raise ValueError(f"Document contains no content to index.")
 
-        # Generate embeddings
-        texts = [c.content for c in chunks]
+        # Generate embeddings over title + category + chunk text for stronger retrieval
+        texts = [f"{title}. {category}. {c.content}" for c in chunks]
         embeddings = embedding_engine.embed_documents(texts)
 
         chunks_data = []
@@ -159,8 +159,8 @@ class RagPipeline:
                 "embedding": emb
             })
 
-        # Store in vector store (in-memory + pgvector when PostgreSQL is connected)
-        pg_doc_id = db_manager.persist_document_pgvector(
+        # Store directly in PostgreSQL when connected, and sync in-memory store
+        pg_doc_id, pg_chunk_ids = db_manager.persist_document_pgvector(
             title=title,
             filename=filename,
             category=category,
@@ -177,7 +177,8 @@ class RagPipeline:
             version=version,
             uploaded_by=uploaded_by,
             chunks_data=chunks_data,
-            doc_id=pg_doc_id
+            doc_id=pg_doc_id,
+            chunk_ids=pg_chunk_ids
         )
 
         logger.info(f"Ingested document '{title}' (ID {doc_record['id']}) with {len(chunks_data)} chunks.")
@@ -205,22 +206,26 @@ class RagPipeline:
                  category: Optional[str] = None, loan_type: Optional[str] = None) -> List[Dict[str, Any]]:
         """
         Retrieves relevant policy chunks for a customer question.
-        Queries PostgreSQL pgvector first when available, falling back to in-memory vector store.
+        Queries PostgreSQL directly when connected, falling back to in-memory vector store.
         """
+        if top_k <= 0:
+            return []
         query_vector = embedding_engine.embed_query(query)
         pg_results = db_manager.similarity_search_pgvector(
             query_vector=query_vector,
             top_k=top_k,
             category=category,
-            loan_type=loan_type
+            loan_type=loan_type,
+            query_text=query
         )
-        if pg_results:
+        if pg_results is not None:
             return pg_results
         results = memory_vector_store.similarity_search(
             query_vector=query_vector,
             top_k=top_k,
             category=category,
-            loan_type=loan_type
+            loan_type=loan_type,
+            query_text=query
         )
         return results
 
@@ -229,7 +234,8 @@ class RagPipeline:
         Loads persisted policies from PostgreSQL if present, otherwise seeds
         default sample policies on startup when vector store is empty.
         """
-        if getattr(memory_vector_store, "suppress_auto_seed", False):
+        if getattr(memory_vector_store, "suppress_auto_seed", False) or db_manager.is_auto_seed_suppressed():
+            memory_vector_store.suppress_auto_seed = True
             return
         loaded = db_manager.load_all_to_memory(memory_vector_store)
         if loaded > 0 or len(memory_vector_store.documents) > 0:

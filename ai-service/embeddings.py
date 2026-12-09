@@ -3,6 +3,7 @@ Embedding engine for BankCore360 AI Banking Assistant.
 Supports Google Gemini, OpenAI, and a deterministic local normalized vectorizer.
 """
 
+import hashlib
 import math
 import re
 from typing import List
@@ -79,12 +80,18 @@ class EmbeddingEngine:
     STOP_WORDS = {
         "the", "is", "at", "which", "on", "a", "an", "and", "or", "to", "in", "for",
         "of", "with", "by", "from", "as", "about", "into", "through", "during", "before",
-        "after", "above", "below", "up", "down", "in", "out", "off", "over", "under", "again",
+        "after", "above", "below", "up", "down", "out", "off", "over", "under", "again",
         "further", "then", "once", "here", "there", "when", "where", "why", "how", "all",
         "any", "both", "each", "few", "more", "most", "other", "some", "such", "no", "nor",
         "not", "only", "own", "same", "so", "than", "too", "very", "can", "will", "just",
-        "should", "now", "i", "you", "my", "your", "what", "do", "need"
+        "should", "now", "me", "my", "you", "your", "what", "who", "do", "does", "need",
+        "tell", "give", "show", "know", "explain", "please", "details", "information"
     }
+
+    @staticmethod
+    def _stable_hash(token: str) -> int:
+        digest = hashlib.md5(token.encode("utf-8")).digest()
+        return int.from_bytes(digest[:8], "big")
 
     BANKING_KEYWORDS = {
         "loan", "personal", "home", "mortgage", "education", "business", "commercial",
@@ -110,17 +117,17 @@ class EmbeddingEngine:
             return vec
 
         for i, word in enumerate(words):
-            weight = 3.0 if word in self.BANKING_KEYWORDS else 1.2
-            h = hash(word)
-            idx1 = abs(h) % self.dimension
+            weight = 3.0 if word in self.BANKING_KEYWORDS else 1.5
+            h = self._stable_hash(word)
+            idx1 = h % self.dimension
             sign1 = 1.0 if (h // self.dimension) % 2 == 0 else -1.0
             vec[idx1] += sign1 * weight
 
             # Bigram sequence
             if i < len(words) - 1:
                 bigram = f"{word}_{words[i+1]}"
-                h_bi = hash(bigram)
-                idx3 = abs(h_bi) % self.dimension
+                h_bi = self._stable_hash(bigram)
+                idx3 = h_bi % self.dimension
                 vec[idx3] += 1.5
 
         return self._normalize_vector(vec)

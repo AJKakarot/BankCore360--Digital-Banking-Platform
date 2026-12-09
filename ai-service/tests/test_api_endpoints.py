@@ -196,4 +196,44 @@ def test_delete_all_policies_stays_empty(client):
         rag_pipeline.seed_sample_policies()
 
 
+def test_short_custom_admin_policy_search_and_delete(client):
+    payload = {
+        "title": "empolee info",
+        "text": "ajeet is backend developer..",
+        "policyCategory": "General Banking Policy",
+        "version": "1.0",
+        "adminUsername": "dev_admin",
+    }
+    res = client.post("/api/ai/admin/policies/text", json=payload)
+    assert res.status_code == 200
+    doc_id = res.json()["id"]
+
+    try:
+        # Query by title
+        res1 = client.post("/api/ai/chat", json={"message": "tell me about empolee info"})
+        assert res1.status_code == 200
+        d1 = res1.json()
+        assert len(d1["sources"]) >= 1
+        assert any(s["documentId"] == doc_id for s in d1["sources"])
+        assert "ajeet" in d1["response"].lower()
+
+        # Query by content
+        res2 = client.post("/api/ai/chat", json={"message": "who is ajeet"})
+        assert res2.status_code == 200
+        d2 = res2.json()
+        assert any(s["documentId"] == doc_id for s in d2["sources"])
+        assert "backend developer" in d2["response"].lower()
+
+        # Delete policy -> must disappear from DB/vector search immediately
+        del_res = client.delete(f"/api/ai/admin/policies/{doc_id}")
+        assert del_res.status_code == 200
+
+        res3 = client.post("/api/ai/chat", json={"message": "tell me about empolee info"})
+        assert res3.status_code == 200
+        assert res3.json()["sources"] == []
+    finally:
+        client.delete(f"/api/ai/admin/policies/{doc_id}")
+
+
+
 

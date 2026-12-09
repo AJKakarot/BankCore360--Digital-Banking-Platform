@@ -1,20 +1,20 @@
 """
 SQLAlchemy models for BankCore360 AI Policy Knowledge Base.
-Supports pgvector Vector(384) storage with JSON text fallback.
+Stores policy documents, chunk text, and portable JSON embeddings in PostgreSQL.
 """
 
 from datetime import datetime, timezone
 from sqlalchemy import Column, Integer, String, Boolean, DateTime, Text, ForeignKey
 from sqlalchemy.orm import declarative_base, relationship
 
-try:
-    from pgvector.sqlalchemy import Vector
-    HAS_PGVECTOR = True
-except ImportError:
-    Vector = None
-    HAS_PGVECTOR = False
-
 Base = declarative_base()
+
+
+class PolicyStoreStateModel(Base):
+    __tablename__ = "policy_store_state"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(String(255), nullable=False)
 
 
 class PolicyDocumentModel(Base):
@@ -48,9 +48,6 @@ class PolicyChunkModel(Base):
     loan_type = Column(String(50), nullable=True, index=True)
     version = Column(String(20), nullable=False, default="1.0")
     is_active = Column(Boolean, nullable=False, default=True, index=True)
-
-    # Real pgvector column when extension is active + JSON fallback for non-pgvector DBs
     embedding_json = Column(Text, nullable=True)
-    embedding_vector = Column(Vector(384), nullable=True) if HAS_PGVECTOR else Column(Text, nullable=True)
 
     document = relationship("PolicyDocumentModel", back_populates="chunks")
